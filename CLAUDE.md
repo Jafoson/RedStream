@@ -144,6 +144,8 @@ The web UI polls `get_ffmpeg_progress()` for live download progress.
 
 Design tokens for the TV web app (colors, radii, typography, layout constants) live in `webapp/src/styles/theme.css`; focus rings (accent border + glow + scale) are plain CSS `:hover`/`:focus-visible`. Screens: Home (rails), Grid (Serien/Anime/Filme, paginated), Search, Detail (hero/seasons/episodes/language override/watchlist/autosync), Player (custom HLS controls via `hls.js`, skip-intro/outro, auto-advance, resume), Queue, Library, Watchlist, Settings (Speicher/Verbindung), and Profile picker.
 
+**Direct streaming** (`web/live_stream.py`, `webapp/src/api/live.ts`): when an episode isn't on disk, `DownloadPlayPage` first calls `POST /api/live/resolve` (provider fallback via `models/common/common.py:resolve_live_stream()`, the same resolution `watch()` uses for mpv) and plays the returned same-origin relay URL — HLS playlists are fetched with the provider's `PROVIDER_HEADERS_D` and every URI rewritten back to `/api/live/<sid>/…`, segments/keys/MP4s are streamed through with Range support, nothing touches disk. If resolving fails, or the player hits a fatal error mid-stream (`HlsPlayer`'s `onFatalError` → `PlayerPage` re-enters `/download-play` with `forceDownload`), it falls back to the old download-and-play path. Per-browser toggle in Settings → Wiedergabe (`rstv_direct_stream`, default on). While direct streaming, `PlayerPage` doesn't enqueue the next episode's prefetch download.
+
 ### Anime4K (`src/aniworld/anime4k/`)
 
 Optional upscaling via `--anime4k High|Low|Remove`. Installs Anime4K GLSL shaders into the mpv scripts directory (`~/.config/mpv/scripts` on Linux/macOS, `%APPDATA%\mpv\scripts` on Windows).
