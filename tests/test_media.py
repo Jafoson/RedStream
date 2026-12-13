@@ -1,9 +1,12 @@
 """Poster handling, site keys and detecting what is already downloaded."""
 
+from importlib.util import module_from_spec
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
+from aniworld import extractors
 from aniworld.models.mangafire_to import series as mangafire
 from aniworld.web import db, media
 
@@ -207,7 +210,7 @@ def test_the_mangafire_format_defaults_to_jpg():
 
 
 def test_the_mangafire_format_can_be_changed(monkeypatch):
-    monkeypatch.setenv("MANGAFIRE_FORMAT", "pdf")
+    monkeypatch.setenv("ANIWORLD_MANGAFIRE_FORMAT", "pdf")
     assert media.mangafire_format() == "pdf"
 
 
@@ -226,7 +229,7 @@ def test_mangafire_loads_every_chapter_page(monkeypatch):
         return SimpleNamespace(json=lambda: next(pages))
 
     monkeypatch.setattr(mangafire, "_get", get)
-    found = mangafire.MangaFireToSeries("https://mangafire.to/title/test-title")
+    found = mangafire.MangaFireToSeries("https://mangafire.to/title/z9w-velvet-kisss")
 
     assert found.chapters_data["items"] == [{"id": 1}, {"id": 2}]
     assert [url.split("page=")[1].split("&")[0] for url in calls] == ["1", "2", "3"]
@@ -265,6 +268,25 @@ def test_only_implemented_providers_are_offered():
     assert "VOE" in media.WORKING_PROVIDERS
 
 
+def test_web_import_lists_registered_hosters_without_calling_them(monkeypatch):
+    extract = Mock()
+    monkeypatch.setattr(
+        extractors,
+        "provider_functions",
+        {
+            "get_direct_link_from_vidara": extract,
+            "get_preview_image_link_from_filemoon": extract,
+            "get_direct_link_from_voe": extract,
+            "get_direct_link_from_other": extract,
+        },
+    )
+    loaded_media = module_from_spec(media.__spec__)
+    media.__spec__.loader.exec_module(loaded_media)
+
+    extract.assert_not_called()
+    assert loaded_media.WORKING_PROVIDERS == ("VOE", "Vidara")
+
+
 # ---------------------------------------------------------------------------
 # Site tabs that can be switched off
 # ---------------------------------------------------------------------------
@@ -300,10 +322,10 @@ def test_one_flag_does_not_turn_on_the_other(client, monkeypatch):
 def test_hiding_a_tab_leaves_its_neighbours_alone(client):
     """The browse rows sit in one list, so a bad {% if %} would swallow them."""
     body = client.get("/").get_data(as_text=True)
+    assert 'data-row="kinox_movies"' not in body
     for row in (
         "popular_movies",
         "filmpalast_movies",
-        "cineby_movies",
         "mangafire_trending",
     ):
         assert f'data-row="{row}"' in body, row

@@ -1,10 +1,11 @@
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from html import unescape
 
-from ...config import logger
+from ...config import HANIME_TV_SERIES_PATTERN, logger
 from ...extractors.provider.hanime_tv import fetch_hanime_api_data
 from ..common import clean_title
+from ..common.batch import run_seasons
 
 
 class HanimeTVSeries:
@@ -85,15 +86,7 @@ class HanimeTVSeries:
     def is_valid_url(url):
         """Check whether the url is a valid hanime video url."""
 
-        return bool(
-            re.match(
-                r"^https?://(?:www\.)?hanime\.tv/"
-                r"(?:videos/hentai|hentai/video|playlists/[0-9a-z]+/video)/"
-                r"[A-Za-z0-9\-]+/?$",
-                url,
-                re.IGNORECASE,
-            )
-        )
+        return bool(HANIME_TV_SERIES_PATTERN.match(url))
 
     @staticmethod
     def _slug_from_url(url):
@@ -124,11 +117,11 @@ class HanimeTVSeries:
         """Convert a unix timestamp or date string into a datetime."""
 
         if ts:
-            return datetime.fromtimestamp(ts, tz=timezone.utc)
+            return datetime.fromtimestamp(ts, tz=UTC)
 
         if fallback:
             try:
-                return datetime.fromisoformat(fallback.replace("Z", "+00:00"))
+                return datetime.fromisoformat(fallback)
             except ValueError:
                 return None
 
@@ -536,16 +529,10 @@ class HanimeTVSeries:
     # -----------------------------
 
     def download(self):
-        # One failed episode must not abandon the rest of the batch.
-        for season in self.seasons:
-            season.download()
+        return run_seasons(self.seasons, "download")
 
     def watch(self):
-        # One failed episode must not abandon the rest of the batch.
-        for season in self.seasons:
-            season.watch()
+        return run_seasons(self.seasons, "watch")
 
     def syncplay(self):
-        # One failed episode must not abandon the rest of the batch.
-        for season in self.seasons:
-            season.syncplay()
+        return run_seasons(self.seasons, "syncplay")

@@ -6,13 +6,19 @@ from enum import Enum
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from urllib.error import URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 import certifi
 from niquests import Session
 from packaging.version import parse as parse_version
 
-from .env import initialize_app_env
+from .env import (
+    CA_BUNDLE_ENV_VARS,
+    ENV_TEMPLATE_PATH,
+    initialize_app_env,
+    resolve_env_directory,
+)
 from .logger import get_logger
 
 VERSION = None
@@ -21,11 +27,6 @@ try:
     VERSION = version("aniworld")
 except PackageNotFoundError:
     VERSION = None
-
-CA_CERT_BUNDLE = certifi.where()
-os.environ.setdefault("SSL_CERT_FILE", CA_CERT_BUNDLE)
-os.environ.setdefault("REQUESTS_CA_BUNDLE", CA_CERT_BUNDLE)
-os.environ.setdefault("CURL_CA_BUNDLE", CA_CERT_BUNDLE)
 
 
 def get_latest_version():
@@ -60,9 +61,21 @@ def is_newest_version() -> bool:
 
 # Resolve the app directory and load its .env file whenever config is imported.
 ANIWORLD_CONFIG_DIR = initialize_app_env(
-    Path(__file__).resolve().parent / ".env.example",
+    ENV_TEMPLATE_PATH,
     Path.home() / ".aniworld",
 )
+
+for key in CA_BUNDLE_ENV_VARS:
+    value = os.environ.get(key)
+    if value:
+        os.environ[key] = os.path.expanduser(value)
+
+CA_CERT_BUNDLE = next(
+    (os.environ[key] for key in CA_BUNDLE_ENV_VARS if os.environ.get(key)),
+    certifi.where(),
+)
+for key in CA_BUNDLE_ENV_VARS:
+    os.environ.setdefault(key, CA_CERT_BUNDLE)
 
 logger = get_logger(__name__)
 
@@ -80,6 +93,14 @@ VIDEO_CODEC_MAP = {
     "h264": "libx264",
     "h265": "libx265",
     "av1": "libsvtav1",
+    "h264_nvenc": "h264_nvenc",
+    "hevc_nvenc": "hevc_nvenc",
+    "h264_amf": "h264_amf",
+    "hevc_amf": "hevc_amf",
+    "av1_amf": "av1_amf",
+    "h264_qsv": "h264_qsv",
+    "hevc_qsv": "hevc_qsv",
+    "av1_qsv": "av1_qsv",
 }
 
 ACTION_METHODS = {
@@ -133,9 +154,18 @@ def _get_random_user_agent() -> str:
 
 DEFAULT_USER_AGENT = _get_random_user_agent()
 
-LULUVDO_USER_AGENT = (
-    "Mozilla/5.0 (Android 15; Mobile; rv:132.0) Gecko/132.0 Firefox/132.0"
-)
+
+def new_http_session(headers):
+    """Create an independent HTTP session with the app's network settings."""
+    session = Session(
+        resolver=["doh+cloudflare://"],
+        disable_http3=True,
+        multiplexed=False,
+        headers=headers,
+    )
+    session.verify = CA_CERT_BUNDLE
+    return session
+
 
 # TODO:
 # This is so fucking annoying because using GLOBAL_SESSION anywhere in the
@@ -145,11 +175,8 @@ LULUVDO_USER_AGENT = (
 # I already made a lazy-loading wrapper that defers all the __init__.py imports
 # in another branch, but for now I just have to sit through the import time
 # every run, even though the actual fetch only takes about a second
-GLOBAL_SESSION = Session(
-    resolver=["doh+cloudflare://"],
-    disable_http3=True,
-    multiplexed=False,
-    headers={
+GLOBAL_SESSION = new_http_session(
+    {
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Sec-Fetch-Site": "none",
         "Sec-Fetch-Dest": "document",
@@ -161,7 +188,6 @@ GLOBAL_SESSION = Session(
         "Priority": "u=0, i",
     },
 )
-GLOBAL_SESSION.verify = CA_CERT_BUNDLE
 
 logger.debug("Config initialized successfully")
 logger.debug(
@@ -178,9 +204,10 @@ SUPPORTED_PROVIDERS = (
     "Vidoza",
     "Doodstream",
     "Filemoon",
-    # "LoadX",
-    # "Luluvdo",
-    # "Streamtape",
+    "Gupload",
+    "MoflixClick",
+    "Vidara",
+    "Vixeo",
 )
 
 
@@ -268,15 +295,14 @@ PROVIDER_HEADERS_D = {
         "Referer": "https://voe.sx/",
         "Origin": "https://voe.sx",
     },
-    "LoadX": {"Accept": "*/*"},
-    "Cineby": {"Referer": "https://www.cineby.at/"},
     "Filemoon": {"User-Agent": DEFAULT_USER_AGENT, "Referer": "https://filemoon.to"},
-    "Luluvdo": {
-        "User-Agent": LULUVDO_USER_AGENT,
-        "Accept-Language": "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7",
-        "Origin": "https://luluvdo.com",
-        "Referer": "https://luluvdo.com/",
+    "Gupload": {"Referer": "https://gupload.xyz/", "Accept-Encoding": "identity"},
+    "MoflixClick": {
+        "Referer": "https://moflix-stream.click/",
+        "Accept-Encoding": "identity",
     },
+    "Vidara": {"Referer": "https://vidara.to/"},
+    "Vixeo": {"Referer": "https://vixstream.app/"},
 }
 
 PROVIDER_HEADERS_W = {
@@ -296,15 +322,14 @@ PROVIDER_HEADERS_W = {
         "Referer": "https://voe.sx/",
         "Origin": "https://voe.sx",
     },
-    "LoadX": {"Accept": "*/*"},
-    "Cineby": {"Referer": "https://www.cineby.at/"},
     "Filemoon": {"User-Agent": DEFAULT_USER_AGENT, "Referer": "https://filemoon.to"},
-    "Luluvdo": {
-        "User-Agent": LULUVDO_USER_AGENT,
-        "Accept-Language": "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7",
-        "Origin": "https://luluvdo.com",
-        "Referer": "https://luluvdo.com/",
+    "Gupload": {"Referer": "https://gupload.xyz/", "Accept-Encoding": "identity"},
+    "MoflixClick": {
+        "Referer": "https://moflix-stream.click/",
+        "Accept-Encoding": "identity",
     },
+    "Vidara": {"Referer": "https://vidara.to/"},
+    "Vixeo": {"Referer": "https://vixstream.app/"},
 }
 
 
@@ -384,12 +409,13 @@ INVERSE_LANG_LABELS = {v: k for k, v in LANG_LABELS.items()}
 
 
 ANIWORLD_SERIES_PATTERN = re.compile(
-    r"^https?://(www\.)?aniworld\.to/anime/stream/[a-zA-Z0-9\-]+/?$", re.IGNORECASE
+    r"^https?://(www\.)?aniworld\.to/anime/(?:stream/)?[a-zA-Z0-9\-]+/?$",
+    re.IGNORECASE,
 )
 
 # series slug + (/staffel-N or /filme)
 ANIWORLD_SEASON_PATTERN = re.compile(
-    r"^https?://(www\.)?aniworld\.to/anime/stream/"
+    r"^https?://(www\.)?aniworld\.to/anime/(?:stream/)?"
     r"[a-zA-Z0-9\-]+/"
     r"(staffel-\d+|filme)"
     r"/?$",
@@ -397,7 +423,7 @@ ANIWORLD_SEASON_PATTERN = re.compile(
 )
 
 ANIWORLD_EPISODE_PATTERN = re.compile(
-    r"^https?://(www\.)?aniworld\.to/anime/stream/"
+    r"^https?://(www\.)?aniworld\.to/anime/(?:stream/)?"
     r"[a-zA-Z0-9\-]+/"  # series slug
     r"(staffel-\d+/episode-\d+|"  # season/episode
     r"filme/film-\d+)"  # movie/film
@@ -405,10 +431,59 @@ ANIWORLD_EPISODE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+
+def normalize_aniworld_url(url: str) -> str:
+    """Keep the original URL identity for saved episodes and queued downloads."""
+    path = urlsplit(url.strip()).path.rstrip("/").lower()
+    if not path.startswith("/anime/stream/"):
+        path = path.replace("/anime/", "/anime/stream/", 1)
+    movie = re.fullmatch(r"(/anime/stream/[^/]+)/staffel-0(?:/episode-(\d+))?", path)
+    if movie:
+        path = f"{movie[1]}/filme"
+        if movie[2]:
+            path += f"/film-{movie[2]}"
+    return f"https://aniworld.to{path}"
+
+
+def aniworld_page_url(url: str) -> str:
+    """Translate a model URL to the site's current page route."""
+    path = urlsplit(url).path.replace("/anime/stream/", "/anime/", 1)
+    movie = re.fullmatch(r"(/anime/[^/]+)/filme(?:/film-(\d+))?", path)
+    if movie:
+        path = f"{movie[1]}/staffel-0"
+        if movie[2]:
+            path += f"/episode-{movie[2]}"
+    return f"https://aniworld.to{path}"
+
+
 HANIME_TV_SERIES_PATTERN = re.compile(
     r"^https?://(?:www\.)?hanime\.tv/"
     r"(?:videos/hentai|hentai/video|playlists/[0-9a-z]+/video)/"
     r"[A-Za-z0-9\-]+/?$",
+    re.IGNORECASE,
+)
+
+HENTAI_TV_EPISODE_PATTERN = re.compile(
+    r"^https?://(?:www\.)?hentai\.tv/hentai/[A-Za-z0-9-]+/?$",
+    re.IGNORECASE,
+)
+
+ANIME_ID_HENTAI_EPISODE_PATTERN = re.compile(
+    r"^https?://(?:www\.)?animeidhentai\.com/"
+    r"(?:\d+/[A-Za-z0-9-]+|"
+    r"[A-Za-z0-9-]+(?:-episode-\d+|-sub-eng|-raw)[A-Za-z0-9-]*)/?$",
+    re.IGNORECASE,
+)
+
+HENTAI_HAVEN_SERIES_PATTERN = re.compile(
+    r"^https?://(?:www\.)?hentaihaven\.xxx/(?:[a-z]{2}/)?watch/[A-Za-z0-9-]+/?$",
+    re.IGNORECASE,
+)
+
+# Some titles call their only video "season-1" rather than "episode-1"
+HENTAI_HAVEN_EPISODE_PATTERN = re.compile(
+    r"^https?://(?:www\.)?hentaihaven\.xxx/(?:[a-z]{2}/)?watch/"
+    r"[A-Za-z0-9-]+/(?:episode|season)-\d+/?$",
     re.IGNORECASE,
 )
 
@@ -425,9 +500,13 @@ STO_LEGACY_DOMAINS = ["s.to"]
 
 STO_ALL_HOSTS = [*STO_DOMAINS, STO_IP, *STO_LEGACY_DOMAINS]
 
-_STO_HOST = r"(?:www\.)?(?:" + "|".join(re.escape(h) for h in STO_ALL_HOSTS) + r")"
+STO_HOST_PATTERN = (
+    r"(?:www\.)?(?:" + "|".join(re.escape(h) for h in STO_ALL_HOSTS) + r")"
+)
 
-STO_HOST_RE = re.compile(r"^(https?://)" + _STO_HOST + r"(?=[:/?#]|$)", re.IGNORECASE)
+STO_HOST_RE = re.compile(
+    r"^(https?://)" + STO_HOST_PATTERN + r"(?=[:/?#]|$)", re.IGNORECASE
+)
 
 
 def is_sto_host(url):
@@ -436,11 +515,11 @@ def is_sto_host(url):
 
 
 SERIENSTREAM_SERIES_PATTERN = re.compile(
-    rf"^https?://{_STO_HOST}/serie/[a-zA-Z0-9\-]+/?$", re.IGNORECASE
+    rf"^https?://{STO_HOST_PATTERN}/serie/[a-zA-Z0-9\-]+/?$", re.IGNORECASE
 )
 
 SERIENSTREAM_SEASON_PATTERN = re.compile(
-    rf"^https?://{_STO_HOST}/serie/"
+    rf"^https?://{STO_HOST_PATTERN}/serie/"
     r"[a-zA-Z0-9\-]+/"
     r"staffel-\d+"
     r"/?$",
@@ -448,7 +527,7 @@ SERIENSTREAM_SEASON_PATTERN = re.compile(
 )
 
 SERIENSTREAM_EPISODE_PATTERN = re.compile(
-    rf"^https?://{_STO_HOST}/serie/"
+    rf"^https?://{STO_HOST_PATTERN}/serie/"
     r"[a-zA-Z0-9\-]+/"
     r"staffel-\d+/episode-\d+"
     r"/?$",
@@ -466,12 +545,14 @@ MANGA_FIRE_SERIES_PATTERN = re.compile(
 )
 
 MANGA_FIRE_CHAPTER_PATTERN = re.compile(
-    r"^https?://(?:www\.)?mangafire\.to/title/[a-zA-Z0-9]+(?:-[a-zA-Z0-9\-]+)?/chapter/[0-9]+(?:\.[0-9]+)?/?$",
+    r"^https?://(?:www\.)?mangafire\.to/title/[a-zA-Z0-9]+(?:-[a-zA-Z0-9\-]+)?/(?:chapter/[0-9]+(?:\.[0-9]+)?|volume/[0-9]+)/?$",
     re.IGNORECASE,
 )
 
+FILMPALAST_HOST_PATTERN = r"(?:www\.)?filmpalast\.[^/]+"
+
 FILMPALAST_SERIES_PATTERN = re.compile(
-    r"^https?://(?:www\.)?filmpalast\.[^/]+/stream/[^/?#]+/?$",
+    rf"^https?://{FILMPALAST_HOST_PATTERN}/stream/[^/?#]+/?$",
     re.IGNORECASE,
 )
 
@@ -481,36 +562,22 @@ KINOX_SERIES_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-_CINEBY_HOST = r"(?:www\.)?cineby\.(?:at|app|[a-z]{2,4})"
-
-# /movie/<id> or /tv/<id> (optionally ?s=N for a specific TV season)
-CINEBY_SERIES_PATTERN = re.compile(
-    rf"^https?://{_CINEBY_HOST}/(?:movie|tv)/\d+(?:\?[^#]*)?/?$",
-    re.IGNORECASE,
-)
-
-# /movie/<id> or /tv/<id>/<season>/<episode>
-CINEBY_EPISODE_PATTERN = re.compile(
-    rf"^https?://{_CINEBY_HOST}/(?:movie/\d+|tv/\d+/\d+/\d+)(?:\?[^#]*)?/?$",
-    re.IGNORECASE,
-)
-
-_BS_HOST = r"(?:www\.)?(?:burning-series\.(?:io|net)|burningseries\.(?:ac|cx)|bs\.cine\.to|bs\.to)"
+BS_HOST_PATTERN = r"(?:www\.)?(?:burning-series\.(?:io|net)|burningseries\.(?:ac|cx)|bs\.cine\.to|bs\.to)"
 
 BURNINGSERIES_SERIES_PATTERN = re.compile(
-    rf"^https?://{_BS_HOST}/serie/[a-zA-Z0-9\-]+(?:\?[^#]*)?/?$",
+    rf"^https?://{BS_HOST_PATTERN}/serie/[a-zA-Z0-9\-]+(?:\?[^#]*)?/?$",
     re.IGNORECASE,
 )
 
 # /serie/<slug>/<season>[/<lang>]
 BURNINGSERIES_SEASON_PATTERN = re.compile(
-    rf"^https?://{_BS_HOST}/serie/[a-zA-Z0-9\-]+/\d+(?:/[a-z]{{2}})?/?$",
+    rf"^https?://{BS_HOST_PATTERN}/serie/[a-zA-Z0-9\-]+/\d+(?:/[a-z]{{2}})?/?$",
     re.IGNORECASE,
 )
 
 # /serie/<slug>/<season>/<episode-slug>/<lang>
 BURNINGSERIES_EPISODE_PATTERN = re.compile(
-    rf"^https?://{_BS_HOST}/serie/[a-zA-Z0-9\-]+/\d+/[^/]+/[a-z]{{2}}/?$",
+    rf"^https?://{BS_HOST_PATTERN}/serie/[a-zA-Z0-9\-]+/\d+/[^/]+/[a-z]{{2}}/?$",
     re.IGNORECASE,
 )
 
@@ -520,12 +587,27 @@ BURNINGSERIES_EPISODE_PATTERN = re.compile(
 
 # TODO: add many other directories and use them throughout the app
 
-# Determine mpv scripts directory
-# On Linux/macOS: ~/.config/mpv/scripts
-# On Windows: %APPDATA%\mpv\scripts
-if os.name == "nt":
-    MPV_CONFIG_DIR = Path(os.getenv("APPDATA")) / "mpv"
-else:
-    MPV_CONFIG_DIR = Path.home() / ".config" / "mpv"
 
+def _mpv_config_dir():
+    if os.name == "nt":
+        base = resolve_env_directory("APPDATA", Path.home() / "AppData" / "Roaming")
+    else:
+        base = resolve_env_directory("XDG_CONFIG_HOME", Path.home() / ".config")
+        value = os.environ.get("XDG_CONFIG_HOME", "")
+        if value and not Path(value).is_absolute():
+            # Some mpv builds otherwise read relative XDG paths in child processes.
+            os.environ["XDG_CONFIG_HOME"] = str(base)
+    return base / "mpv"
+
+
+MPV_CONFIG_DIR = _mpv_config_dir()
 MPV_SCRIPTS_DIR = MPV_CONFIG_DIR / "scripts"
+
+
+MOFLIX_SERIES_PATTERN = re.compile(
+    r"^https?://(?:www\.)?moflix-stream\.xyz/titles/(?P<title_id>[0-9]+)"
+    r"(?:/(?!season(?:[/?]|$)|episodes(?:[/?]|$))[^/?#]+)?"
+    r"(?P<episode_path>/season/[0-9]+(?:/episodes/[0-9]+)?)?/?"
+    r"(?P<query>\?[^#]*)?$",
+    re.IGNORECASE,
+)

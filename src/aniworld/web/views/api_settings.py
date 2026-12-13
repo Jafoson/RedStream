@@ -1,9 +1,11 @@
-"""Settings, custom paths and Discord bot status."""
+"""Settings, custom paths, Discord bot status and the webhook test."""
 
-from flask import jsonify, request
+import sqlite3
+
+from flask import Response, jsonify, request
 
 from ...logger import get_logger
-from .. import db, schedule, settings_store, theming
+from .. import db, schedule, settings_store, theming, webhook
 from ..media import normalize_default_sites
 
 logger = get_logger(__name__)
@@ -16,11 +18,14 @@ def register(bp):
     bp.add_url_rule(
         "/settings/schedule-preview", view_func=preview_schedule, methods=["POST"]
     )
+    bp.add_url_rule("/settings/env", view_func=export_env)
+    bp.add_url_rule("/settings/path-preview", view_func=path_preview)
     bp.add_url_rule("/custom-css", view_func=get_custom_css)
     bp.add_url_rule("/custom-css", view_func=update_custom_css, methods=["PUT"])
     bp.add_url_rule("/custom-shader", view_func=get_custom_shader)
     bp.add_url_rule("/custom-shader", view_func=update_custom_shader, methods=["PUT"])
     bp.add_url_rule("/discord/status", view_func=discord_status)
+    bp.add_url_rule("/webhook/test", view_func=send_test_webhook, methods=["POST"])
     bp.add_url_rule("/custom-paths", view_func=list_custom_paths)
     bp.add_url_rule("/custom-paths", view_func=add_custom_path, methods=["POST"])
     bp.add_url_rule(
@@ -77,6 +82,37 @@ def preview_schedule():
     return jsonify(
         {"cron": parsed.expression, "description": parsed.describe(language)}
     )
+
+
+def path_preview():
+    """Where a download would land, for the box under the download path.
+
+    Takes the path being typed so the preview can follow it before it is
+    saved. Everything else comes from the settings as they stand.
+    """
+    typed = (request.args.get("download_path") or "").strip()
+    return jsonify(settings_store.preview_paths(typed or None))
+
+
+def export_env():
+    """Hand back the running settings as a .env file to save.
+
+    Most of them live in the environment and reset on a restart, which is the
+    point: this is how someone makes the ones they care about stick.
+    """
+    return Response(
+        settings_store.export_env(),
+        mimetype="text/plain",
+        headers={"Content-Disposition": 'attachment; filename="aniworld.env"'},
+    )
+
+
+def send_test_webhook():
+    """Send the saved webhook now, to try a setup without waiting for a download.
+
+    Always a 200: whether the service liked the request is in the body.
+    """
+    return jsonify(webhook.test())
 
 
 def _reconcile_discord():
@@ -195,7 +231,7 @@ def add_custom_path():
         path_id = db.add_custom_path(
             name, path, normalize_default_sites(data.get("default_sites"))
         )
-    except Exception:
+    except sqlite3.IntegrityError:
         return jsonify({"error": "A path with that name already exists"}), 409
     return jsonify({"ok": True, "id": path_id})
 

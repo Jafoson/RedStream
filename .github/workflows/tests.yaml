@@ -6,10 +6,6 @@ on:
   pull_request:
   workflow_dispatch:
 
-concurrency:
-  group: tests-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   test:
     name: Python ${{ matrix.python-version }} on ${{ matrix.os }}
@@ -18,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python-version: ['3.10', '3.11', '3.12', '3.13']
+        python-version: ['3.11', '3.12', '3.13', '3.14']
         # One run on the other platforms, the suite is platform independent
         # but the path handling is worth checking on Windows and macOS.
         include:
@@ -30,18 +26,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+          check-latest: true
           cache: 'pip'
 
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[test]"
+          pip install -e ".[epub,test]"
 
       - name: Run tests
-        run: pytest -q --junitxml=results.xml
+        # conftest blocks network access, including native curl and browsers,
+        # and excludes the manual live-provider checks from collection.
+        run: python -m pytest -q --junitxml=results.xml
 
       - name: Publish the summary
         if: always()
@@ -54,17 +53,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
+          check-latest: true
           cache: 'pip'
 
       - name: Install ruff
         run: pip install ruff
 
-      # skip BLE001,S110,S112 for now as those are not really issues
       - name: Check
-        run: ruff check src tests --ignore BLE001,S110,S112
+        run: ruff check
 
       - name: Check formatting
-        run: ruff format --check tests
+        run: ruff format --check

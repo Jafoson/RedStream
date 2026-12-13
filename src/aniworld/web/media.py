@@ -12,57 +12,60 @@ from . import paths
 logger = get_logger(__name__)
 
 
-def _detect_working_providers():
-    """Keep only providers whose extractor is actually implemented.
-
-    Calling the extractor with an empty URL is enough: unimplemented ones raise
-    NotImplementedError, working ones fail on the bogus input instead.
-    """
-    working = []
-    for provider in SUPPORTED_PROVIDERS:
-        function = provider_functions.get(f"get_direct_link_from_{provider.lower()}")
-        if function is None:
-            continue
-        try:
-            function("")
-        except NotImplementedError:
-            continue
-        except Exception:
-            working.append(provider)
-    return tuple(working)
-
-
-WORKING_PROVIDERS = _detect_working_providers()
+WORKING_PROVIDERS = tuple(
+    provider
+    for provider in SUPPORTED_PROVIDERS
+    if f"get_direct_link_from_{provider.lower()}" in provider_functions
+)
 _PROVIDER_BY_LOWER = {p.lower(): p for p in WORKING_PROVIDERS}
 
 
 # ---------------------------------------------------------------------------
 # Sites
 # ---------------------------------------------------------------------------
-# Site keys the front-end uses. Custom paths can be the default for any of them.
-SITE_KEYS = (
-    "aniworld",
-    "sto",
-    "megakino",
-    "mangafire",
-    "htv",
-    "kinox",
-    "burningseries",
-    "filmpalast",
-    "cineby",
-)
-
 SITE_LABELS = {
     "aniworld": "AniWorld",
     "sto": "SerienStream",
     "megakino": "MegaKino",
     "mangafire": "MangaFire",
     "htv": "Hanime",
+    "hentaitv": "HentaiTV",
+    "hentaihaven": "HentaiHaven",
     "kinox": "Kinox",
     "burningseries": "BurningSeries",
     "filmpalast": "FilmPalast",
-    "cineby": "Cineby",
+    "filmo": "Filmo",
+    "moflix": "Moflix",
 }
+
+# Site keys the front-end uses. Custom paths can be the default for any of them.
+SITE_KEYS = tuple(SITE_LABELS)
+
+# The order the tabs appear in on the home page, which is not the order the
+# keys happen to be declared in above.
+SITE_ORDER = (
+    "aniworld",
+    "sto",
+    "burningseries",
+    "megakino",
+    "moflix",
+    "kinox",
+    "filmpalast",
+    "filmo",
+    "htv",
+    "hentaitv",
+    "hentaihaven",
+    "mangafire",
+)
+
+# These tabs start disabled because of adult content or browser verification.
+SITES_OFF_BY_DEFAULT = frozenset(
+    {"htv", "hentaitv", "hentaihaven", "burningseries", "kinox", "moflix"}
+)
+
+# Sites that stream from their own player instead of a hoster. Each carries one
+# fixed track, so there is no language or hoster to pick in the UI.
+SELF_HOSTED_LANGUAGES = {"HentaiTV": "English Sub", "HentaiHaven": "English Sub"}
 
 
 def normalize_default_sites(value):
@@ -178,7 +181,7 @@ def language_labels(provider_data):
 # ---------------------------------------------------------------------------
 # Matched on the filename rather than the naming template so files keep being
 # recognised after the template changes.
-EPISODE_RE = re.compile(r"S(\d{2})E(\d{2,3})", re.IGNORECASE)
+EPISODE_RE = re.compile(r"S(\d{2,})E(\d{2,})(?!\d)", re.IGNORECASE)
 
 
 # clean_title strips these from a folder name, so a title still carrying them
@@ -244,23 +247,78 @@ def _title_folders(base, title):
             yield entry
 
 
-def downloaded_episodes(series):
-    """Set of (season, episode) numbers already on disk for a series."""
+def is_partial_download(path):
+    return ".temp_" in path.name or path.stem.endswith((".new", ".convert", ".seg"))
+
+
+_HLS_SEGMENT_RE = re.compile(r"_\d{3,}$")
+
+
+def is_hls_segment(path):
+    """A ``<stem>_NNN.ts`` segment of this fork's HLS download layout."""
+    if path.suffix.lower() != ".ts" or not _HLS_SEGMENT_RE.search(path.stem):
+        return False
+    playlist = path.with_name(_HLS_SEGMENT_RE.sub("", path.stem) + ".m3u8")
+    return playlist.exists()
+
+
+def episode_files_in_folder(folder):
+    """Completed video files keyed by their season and episode markers.
+
+    An HLS download counts once, by its ``.m3u8`` playlist; its ``_NNN.ts``
+    segments are skipped so each one is not probed as a separate episode copy.
+    """
+    from .library import VIDEO_EXTENSIONS
+
+    found = {}
+    for file in folder.rglob("*"):
+        try:
+            if (
+                not file.is_file()
+                or is_partial_download(file)
+                or (
+                    file.suffix.lower() not in VIDEO_EXTENSIONS
+                    and file.suffix.lower() != ".m3u8"
+                )
+                or is_hls_segment(file)
+            ):
+                continue
+        except OSError:
+            continue
+        match = EPISODE_RE.search(file.name)
+        if match:
+            key = int(match.group(1)), int(match.group(2))
+            found.setdefault(key, []).append(file)
+    return found
+
+
+def _downloaded_episode_copies(series):
+    """Keep each root and language copy separate while resolving numbering."""
     title = (
         getattr(series, "title_cleaned", None) or getattr(series, "title", "") or ""
     ).lower()
     if not title:
-        return set()
+        return
 
-    found = set()
     for base in paths.scan_bases():
         for folder in _title_folders(base, title):
-            for file in folder.rglob("*"):
-                if not file.is_file():
-                    continue
-                match = EPISODE_RE.search(file.name)
-                if match:
-                    found.add((int(match.group(1)), int(match.group(2))))
+            yield episode_files_in_folder(folder)
+
+
+def downloaded_episodes(series):
+    """Set of (season, episode) numbers already on disk for a series."""
+    return set().union(*_downloaded_episode_copies(series))
+
+
+def downloaded_episode_urls(series, episodes):
+    """Resolve old/new file numbers per copy before merging downloaded badges."""
+    from ..models.common.numbering import downloaded_episode_owners
+
+    found = set()
+    for downloaded in _downloaded_episode_copies(series):
+        found.update(
+            downloaded_episode_owners(episodes, downloaded, strict=False).values()
+        )
     return found
 
 
@@ -279,4 +337,4 @@ def downloaded_folder_names():
 
 
 def mangafire_format():
-    return os.environ.get("MANGAFIRE_FORMAT", "jpg")
+    return os.environ.get("ANIWORLD_MANGAFIRE_FORMAT", "jpg")

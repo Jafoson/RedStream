@@ -1,6 +1,6 @@
-from ..config import GLOBAL_SESSION, logger
-from ..aniskip.jikan import search_jikan
 from ..aniskip.aniskip import get_skip_times as _aniskip_get
+from ..aniskip.tenrai import get_all_seasons_by_query
+from ..config import GLOBAL_SESSION, logger
 
 _mal_id_cache: dict = {}
 _skip_cache: dict = {}
@@ -16,8 +16,10 @@ def _mal_id_for(title: str) -> int | None:
     key = title.lower()
     if key in _mal_id_cache:
         return _mal_id_cache[key]
-    results = search_jikan(title, limit=5)
-    mal_id = next((r["mal_id"] for r in results if r.get("type") == "TV"), None)
+    # Upstream replaced the Jikan lookup with Tenrai; the first TV entry of the
+    # franchise is the series' first season, which is what Jikan's top TV hit was.
+    season_ids = get_all_seasons_by_query(title)
+    mal_id = season_ids[0] if season_ids else None
     _mal_id_cache[key] = mal_id
     return mal_id
 

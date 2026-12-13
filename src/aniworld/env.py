@@ -1,12 +1,33 @@
 import os
 import re
 import shutil
+from io import StringIO
 from pathlib import Path
 
 from dotenv import dotenv_values, load_dotenv
 
-# match lines like KEY=VALUE, ignoring comments and blank lines
-ENV_LINE_RE = re.compile(r"^([^#\n=]+?)=(.*)$")
+# Match dotenv assignments with or without the optional export prefix.
+ENV_LINE_RE = re.compile(r"^[ \t]*(?:export[ \t]+)?([^#\n=]+?)=(.*)$")
+ENV_TEMPLATE_PATH = Path(__file__).resolve().with_name(".env.example")
+CA_BUNDLE_ENV_VARS = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
+
+
+def _read_env_file(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        # Older versions wrote this file using the system's text encoding.
+        return path.read_text(encoding="locale")
+
+
+def resolve_env_directory(name: str, default: Path) -> Path:
+    """Use an absolute environment directory, otherwise its platform default."""
+    value = os.environ.get(name, "")
+    if value.strip():
+        path = Path(value)
+        if path.is_absolute():
+            return path
+    return default
 
 
 def initialize_app_env(example_path: Path, default_dir: Path) -> Path:
@@ -20,7 +41,11 @@ def initialize_app_env(example_path: Path, default_dir: Path) -> Path:
 
     configured_dir = os.environ.get("ANIWORLD_INSTALL_FOLDER")
     if configured_dir is None and default_env_path.exists():
-        configured_dir = dotenv_values(default_env_path).get("ANIWORLD_INSTALL_FOLDER")
+        configured_dir = dotenv_values(
+            stream=StringIO(_read_env_file(default_env_path))
+        ).get("ANIWORLD_INSTALL_FOLDER")
+    if configured_dir is not None and not configured_dir.strip():
+        configured_dir = None
 
     app_dir = Path(configured_dir or default_dir).expanduser()
     if not app_dir.is_absolute():
@@ -41,21 +66,29 @@ def initialize_app_env(example_path: Path, default_dir: Path) -> Path:
 
 
 def merge_env(example_path: Path, env_path: Path):
+    example_path = Path(example_path).expanduser()
+    env_path = Path(env_path).expanduser()
     env_path.parent.mkdir(parents=True, exist_ok=True)
     if not example_path.exists():
         if env_path.exists():
-            load_dotenv(env_path)
+            load_dotenv(stream=StringIO(_read_env_file(env_path)))
         return
 
-    example_lines = example_path.read_text().splitlines()
+    example_lines = example_path.read_text(encoding="utf-8").splitlines()
 
     # Load existing values from old env
     existing_values = {}
     if env_path.exists():
-        for line in env_path.read_text().splitlines():
+        for line in _read_env_file(env_path).splitlines():
             m = ENV_LINE_RE.match(line)
             if m:
                 existing_values[m.group(1).strip()] = m.group(2).strip()
+
+    # Preserve existing MangaFire preferences when upgrading the setting name.
+    if "MANGAFIRE_FORMAT" in existing_values:
+        existing_values.setdefault(
+            "ANIWORLD_MANGAFIRE_FORMAT", existing_values["MANGAFIRE_FORMAT"]
+        )
 
     merged_lines = []
     for line in example_lines:
@@ -74,11 +107,30 @@ def merge_env(example_path: Path, env_path: Path):
         else:
             merged_lines.append(f"{key}={default_value}")
 
+    # These client settings are outside the AniWorld template but must survive
+    # merging, so they can be loaded before certificate defaults are applied.
+    for key in CA_BUNDLE_ENV_VARS:
+        if key in existing_values:
+            merged_lines.append(f"{key}={existing_values[key]}")
+
     env_path.parent.mkdir(parents=True, exist_ok=True)
-    env_path.write_text("\n".join(merged_lines) + "\n")
+    env_path.write_text("\n".join(merged_lines) + "\n", encoding="utf-8")
 
     # Load the merged env file
     load_dotenv(env_path)
+
+
+def quote_env_value(value: str) -> str:
+    """Quote a value so python-dotenv reads back exactly this text.
+
+    Single quotes keep spaces, "#" and double quotes as they are, and
+    backslashes and single quotes are escaped, the two escapes python-dotenv
+    undoes inside them. "${...}" cannot be protected this way, python-dotenv
+    expands it even inside single quotes, so callers have to refuse it.
+    """
+    if value == "":
+        return ""
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
 def persist_env_values(env_path: Path, updates: dict):
@@ -90,21 +142,22 @@ def persist_env_values(env_path: Path, updates: dict):
     survive a restart (e.g. the Discord bot config) while every other web-UI
     setting stays session-only.
     """
-    env_path = Path(env_path)
+    env_path = Path(env_path).expanduser()
     env_path.parent.mkdir(parents=True, exist_ok=True)
-    lines = env_path.read_text().splitlines() if env_path.exists() else []
+    lines = _read_env_file(env_path).splitlines() if env_path.exists() else []
 
     remaining = dict(updates)
     out = []
     for line in lines:
         m = ENV_LINE_RE.match(line)
         key = m.group(1).strip() if m else None
-        if key is not None and key in remaining:
-            out.append(f"{key}={remaining.pop(key)}")
+        if key in updates:
+            out.append(f"{key}={updates[key]}")
+            remaining.pop(key, None)
         else:
             out.append(line)
 
     for key, value in remaining.items():
         out.append(f"{key}={value}")
 
-    env_path.write_text("\n".join(out) + "\n")
+    env_path.write_text("\n".join(out) + "\n", encoding="utf-8")

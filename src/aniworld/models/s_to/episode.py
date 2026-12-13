@@ -2,15 +2,16 @@ import os
 import re
 from enum import Enum
 from html import unescape
-from pathlib import Path
+from urllib.parse import urlsplit
 
 from ...config import (
-    NAMING_TEMPLATE,
     SERIENSTREAM_EPISODE_PATTERN,
+    STO_ALL_HOSTS,
+    STO_DOMAINS,
     build_provider_attempt_order,
+    is_sto_host,
     logger,
 )
-from ...extractors import provider_functions
 from ..common import check_downloaded
 from ..common.common import (
     download as episode_download,
@@ -21,7 +22,20 @@ from ..common.common import (
 from ..common.common import (
     watch as episode_watch,
 )
-from .http import sto_get, sto_host
+from ..common.extraction import (
+    player_buttons,
+    require_provider_link,
+    resolve_stream_url,
+)
+from ..common.http import (
+    PLAYER_ACCOUNT_SETTINGS,
+    PlayerLinkGone,
+    get_saved_login_player,
+)
+from ..common.naming import existing_numbered_episode_path, naming_extension
+from ..common.numbering import episode_number_from_title
+from ..common.paths import resolve_download_path
+from .http import response_text, sto_get, sto_host, sto_rewrite
 
 
 # -----------------------------
@@ -133,7 +147,8 @@ class SerienstreamEpisode:
         self._series = series
         self._season = season
 
-        self.__episode_number = episode_number
+        self.__season_episode_number = episode_number
+        self.__episode_number = None
         self.__title_de = title_de
         self.__title_en = title_en
 
@@ -152,14 +167,13 @@ class SerienstreamEpisode:
 
         # https://jellyfin.org/docs/general/server/media/shows/#organization
         self.__base_folder = None
-        self.__folder_path = None
-        self.__file_name = None
         self.__file_extension = None
         self.__episode_path = None
 
         self.__is_downloaded = None
 
         self.__html = None
+        self.__html_host = None
 
     # -----------------------------
     # STATIC METHODS
@@ -195,9 +209,20 @@ class SerienstreamEpisode:
 
     @property
     def episode_number(self):
+        """Number from the English title, falling back to the season's index."""
         if self.__episode_number is None:
-            self.__episode_number = self.__extract_episode_number()
+            number = episode_number_from_title(self.title_en)
+            self.__episode_number = (
+                number if number is not None else self.season_episode_number
+            )
         return self.__episode_number
+
+    @property
+    def season_episode_number(self):
+        """Original season index used by URLs and season-specific metadata."""
+        if self.__season_episode_number is None:
+            self.__season_episode_number = self.__extract_episode_number()
+        return self.__season_episode_number
 
     @property
     def title_de(self):
@@ -220,24 +245,17 @@ class SerienstreamEpisode:
     @property
     def selected_path(self):
         if self.__selected_path is None:
-            raw_path = self.__selected_path_param or os.getenv(
-                "ANIWORLD_DOWNLOAD_PATH", str(Path.home() / "Downloads")
+            self.__selected_path = str(
+                resolve_download_path(self.__selected_path_param)
             )
-
-            path = Path(raw_path).expanduser()
-
-            if not path.is_absolute():
-                path = Path.home() / path
-
-            self.__selected_path = str(path)
         return self.__selected_path
 
     @selected_path.setter
     def selected_path(self, value):
         self.__selected_path_param = value
         self.__selected_path = None
+        self.__is_downloaded = None
         self.__base_folder = None
-        self.__folder_path = None
         self.__episode_path = None
 
     @property
@@ -256,9 +274,7 @@ class SerienstreamEpisode:
         self.__provider_url = None
         self.__is_downloaded = None
         self.__base_folder = None
-        self.__folder_path = None
         self.__episode_path = None
-        self.__file_name = None
 
     @property
     def selected_provider(self):
@@ -278,163 +294,103 @@ class SerienstreamEpisode:
     @property
     def redirect_url(self):
         if self.__redirect_url is None:
-            link = self.provider_link(self.selected_language, self.selected_provider)
-            if link is None:
-                raise ValueError(
-                    f"Language '{self.selected_language}' with provider "
-                    f"'{self.selected_provider}' is not available for "
-                    f"episode: {self.url}"
-                )
-            self.__redirect_url = link
+            self.__redirect_url = require_provider_link(self)
         return self.__redirect_url
+
+    def _fetch_player_redirect(self):
+        redirect_url = self.redirect_url
+        response = get_saved_login_player(
+            redirect_url,
+            host="serienstream.to",
+            site_hosts=STO_ALL_HOSTS,
+            hoster_timeout=10,
+        )
+        if response is None:
+            return sto_get(redirect_url, preferred_host=urlsplit(redirect_url).hostname)
+        return response
 
     @property
     def provider_url(self):
         if self.__provider_url is None:
             from urllib.parse import urlparse
 
-            from ...playwright.captcha import solve_sto_modal
+            from ...playwright.captcha import (
+                is_player_bridge,
+                solve_sto_modal,
+                wait_for_player,
+            )
 
             # Try plain HTTP first — works when no modal is shown
-            resp = sto_get(self.redirect_url)
-            if urlparse(resp.url).netloc != urlparse(self.redirect_url).netloc:
-                # Redirect left serienstream.to — no modal, plain session worked
-                self.__provider_url = resp.url
-            else:
-                # Still on serienstream.to — modal was shown, need browser
-                _lang_map = {Audio.GERMAN: "Deutsch", Audio.ENGLISH: "Englisch"}
-                lang = self.selected_language
-                audio = lang[0] if isinstance(lang, tuple) else lang
-                language_label = _lang_map.get(audio, "Deutsch")
+            try:
+                resp = self._fetch_player_redirect()
+            except PlayerLinkGone:
+                self.__html = self.__provider_data = self.__redirect_url = None
+                resp = self._fetch_player_redirect()
+            url = str(resp.url or "")
+            if is_sto_host(url):
+                audio, _ = self._normalize_language(self.selected_language)
+                audio_name = getattr(audio, "value", audio)
+                if is_player_bridge(resp.text):
+                    url = wait_for_player(
+                        sto_rewrite(self.url),
+                        self.selected_provider,
+                        f"{audio_name} Dub",
+                        "1" if audio_name == Audio.GERMAN.value else "2",
+                    )
+                else:
+                    language_label = (
+                        "Englisch" if audio_name == Audio.ENGLISH.value else "Deutsch"
+                    )
+                    result = solve_sto_modal(
+                        self.url,
+                        self.selected_provider,
+                        language_label,
+                        redirect_url=self.redirect_url,
+                    )
+                    if result:
+                        url = result
 
-                result = solve_sto_modal(
-                    self.url,
-                    self.selected_provider,
-                    language_label,
-                    redirect_url=self.redirect_url,
-                )
-                self.__provider_url = result if result else resp.url
-
-            parsed_provider = urlparse((self.__provider_url or "").strip())
-            redirect_netloc = urlparse(self.redirect_url).netloc
+            parsed_provider = urlparse(url.strip())
             if (
-                not parsed_provider.scheme
-                or not parsed_provider.netloc
-                or parsed_provider.netloc == redirect_netloc
+                parsed_provider.scheme not in {"http", "https"}
+                or not parsed_provider.hostname
+                or is_sto_host(url)
             ):
                 raise ValueError(
                     f"Failed to resolve provider URL for {self.selected_provider} "
-                    f"from redirect {self.redirect_url}"
+                    f"for {self.url}"
                 )
+            self.__provider_url = url
         return self.__provider_url
 
     @property
     def stream_url(self):
-        try:
-            stream_url = provider_functions[
-                f"get_direct_link_from_{self.selected_provider.lower()}"
-            ](self.provider_url)
-        except KeyError:
-            raise ValueError(
-                f"The provider '{self.selected_provider}' is not yet implemented."
-            )
+        return resolve_stream_url(self)
 
-        return stream_url
-
-    # TODO: add this into a common base class
     @property
     def _base_folder(self):
-        if self.__base_folder is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            parts = naming_template.split("/")
-            if len(parts) <= 1:
-                self.__base_folder = Path(self.selected_path)
-            else:
-                folder_str = parts[0].format(
-                    title=self.series.title_cleaned,
-                    year=self.series.release_year,
-                    imdbid=self.series.imdb,
-                    season=f"{self.season.season_number:02d}",
-                    episode=f"{self.episode_number:03d}",
-                    language=self.selected_language,
-                    resolution=getattr(self, "_resolution", "unknown"),
-                )
-                self.__base_folder = Path(self.selected_path) / folder_str
+        _ = self._episode_path
         return self.__base_folder
 
     @property
     def _folder_path(self):
-        if self.__folder_path is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            parts = naming_template.split("/")
-            if len(parts) <= 2:
-                self.__folder_path = self._base_folder
-            else:
-                folder_str = parts[1].format(
-                    title=self.series.title_cleaned,
-                    year=self.series.release_year,
-                    imdbid=self.series.imdb,
-                    season=f"{self.season.season_number:02d}",
-                    episode=f"{self.episode_number:03d}",
-                    language=self.selected_language,
-                    resolution=getattr(self, "_resolution", "unknown"),
-                )
-                self.__folder_path = self._base_folder / folder_str
-        return self.__folder_path
+        return self._episode_path.parent
 
     @property
     def _file_name(self):
-        if self.__file_name is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            try:
-                file_template = naming_template.split("/")[-1]
-            except IndexError:
-                file_template = f"{self.series.title_cleaned} S{self.season.season_number:02d}E{self.episode_number:03d}.m3u8"
-
-            # Remove extension
-            if "." in file_template:
-                file_template = ".".join(file_template.split(".")[:-1])
-
-            # Replace %style% with {style} for compatibility
-            file_template = file_template.replace("%title%", "{title}")
-            file_template = file_template.replace("%year%", "{year}")
-            file_template = file_template.replace("%imdbid%", "{imdbid}")
-            file_template = file_template.replace("%season%", "{season}")
-            file_template = file_template.replace("%episode%", "{episode}")
-            file_template = file_template.replace("%language%", "{language}")
-            file_template = file_template.replace("%resolution%", "{resolution}")
-
-            self.__file_name = file_template.format(
-                title=self.series.title_cleaned,
-                year=self.series.release_year,
-                imdbid=self.series.imdb,
-                season=f"{self.season.season_number:02d}",
-                episode=f"{self.episode_number:03d}",
-                language=self.selected_language,
-                resolution=getattr(self, "_resolution", "unknown"),
-            )
-        return self.__file_name
+        return self._episode_path.stem
 
     @property
     def _file_extension(self):
         if self.__file_extension is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            try:
-                file_part = naming_template.split("/")[-1]
-                if "." in file_part:
-                    ext = file_part.rsplit(".", 1)[-1]
-                    self.__file_extension = ext if ext else "m3u8"
-                else:
-                    self.__file_extension = "m3u8"
-            except IndexError:
-                self.__file_extension = "m3u8"
+            self.__file_extension = naming_extension()
         return self.__file_extension
 
     @property
     def _episode_path(self):
         if self.__episode_path is None:
-            self.__episode_path = (
-                self._folder_path / f"{self._file_name}.{self._file_extension}"
+            self.__base_folder, self.__episode_path = existing_numbered_episode_path(
+                self
             )
         return self.__episode_path
 
@@ -452,8 +408,16 @@ class SerienstreamEpisode:
             if not self.url:
                 raise ValueError("Episode URL is missing for HTML fetch.")
             logger.debug(f"fetching ({self.url})...")
-            resp = sto_get(self.url)
-            self.__html = resp.text
+            setting = PLAYER_ACCOUNT_SETTINGS["serienstream.to"]
+            preferred_host = (
+                "serienstream.to" if os.getenv(setting, "").strip() else None
+            )
+            resp = sto_get(self.url, preferred_host=preferred_host)
+            html = response_text(resp, self.url)
+            final_url = str(getattr(resp, "url", "") or "")
+            host = (urlsplit(final_url).hostname or "").removeprefix("www.")
+            self.__html_host = host if host in STO_DOMAINS else sto_host()
+            self.__html = html
         return self.__html
 
     # -----------------------------
@@ -469,37 +433,32 @@ class SerienstreamEpisode:
             raise ValueError("Episode URL is missing for episode number extraction.")
         return int(self.url.rstrip("/").split("-")[-1])
 
+    def __extract_titles(self):
+        """Split the trailing English title, preserving parentheses inside titles."""
+        match = re.search(
+            r"<h2\b[^>]*>\s*S\d+E\d+:\s*([^<]*)</h2>",
+            self._html or "",
+            re.DOTALL,
+        )
+        if not match:
+            return "", ""
+        title = unescape(match.group(1)).strip()
+        if title.endswith(")"):
+            depth = 0
+            for index in range(len(title) - 1, -1, -1):
+                if title[index] == ")":
+                    depth += 1
+                elif title[index] == "(":
+                    depth -= 1
+                    if depth == 0:
+                        return title[:index].strip(), title[index + 1 : -1].strip()
+        return title, ""
+
     def __extract_title_de(self):
-        """
-        <h2 class="h4 mb-1">S01E01: Neuanfang (Pilot) </h2>
-
-        without parantheses
-        """
-
-        pattern = r"S\d{2}E\d{2}:\s(.*?)(\s\(|</h2>)"
-        html = self._html
-        if not html:
-            return ""
-        match = re.search(pattern, html)
-        if match:
-            return unescape(match.group(1).strip())
-        return ""
+        return self.__extract_titles()[0]
 
     def __extract_title_en(self):
-        """
-        <h2 class="h4 mb-1">S01E01: Neuanfang (Pilot) </h2>
-
-        in parantheses
-        """
-
-        pattern = r"S\d{2}E\d{2}:\s.*\((.*?)\)"
-        html = self._html
-        if not html:
-            return ""
-        match = re.search(pattern, html)
-        if match:
-            return unescape(match.group(1).strip())
-        return ""
+        return self.__extract_titles()[1]
 
     def __extract_provider_data(self):
         """
@@ -509,23 +468,17 @@ class SerienstreamEpisode:
             dict[(Audio, Subtitles)][provider_name]
         """
 
-        pattern = r'data-play-url="(.*?)".*?data-provider-name="(.*?)".*?data-language-label="(.*?)"'
-
-        matches = re.findall(pattern, self._html, re.DOTALL)
-
+        audio_by_label = {"Deutsch": Audio.GERMAN, "Englisch": Audio.ENGLISH}
         provider_data = {}
-
-        for play_url, provider_name, language_label in matches:
-            if language_label == "Deutsch":
-                key = (Audio.GERMAN, Subtitles.NONE)
-            elif language_label == "Englisch":
-                key = (Audio.ENGLISH, Subtitles.NONE)
-            else:
+        buttons = player_buttons(self._html)
+        host = self.__html_host or sto_host()
+        for button in buttons:
+            audio = audio_by_label.get(button.get("data-language-label"))
+            if audio is None:
                 continue
-
-            provider_data.setdefault(key, {})[provider_name] = (
-                f"https://{sto_host()}{play_url}"
-            )
+            path = button["data-play-url"]
+            providers = provider_data.setdefault((audio, Subtitles.NONE), {})
+            providers[button["data-provider-name"]] = f"https://{host}{path}"
 
         return provider_data
 
@@ -533,8 +486,6 @@ class SerienstreamEpisode:
         """
         Convert a string language description to a (Audio, Subtitles) tuple if necessary.
         """
-        if isinstance(language, tuple) and len(language) == 2:
-            return language
         if isinstance(language, tuple) and len(language) == 2:
             return language
         if language in ["German Dub", "German", "Deutsch"]:

@@ -1,4 +1,6 @@
+import functools
 import os
+import secrets
 import sqlite3
 
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -106,6 +108,11 @@ def create_user(username, password, role="user"):
         conn.close()
 
 
+@functools.cache
+def _dummy_password_hash():
+    return generate_password_hash(secrets.token_hex(16))
+
+
 def verify_user(username, password):
     conn = get_db()
     try:
@@ -114,6 +121,8 @@ def verify_user(username, password):
             (username,),
         ).fetchone()
         if not row:
+            # Hash anyway so the response time does not reveal which usernames exist
+            check_password_hash(_dummy_password_hash(), password)
             return None, "Invalid username or password."
         if row["auth_method"] != "local":
             return None, "This account uses SSO. Please use the SSO login button."
@@ -784,6 +793,15 @@ def cancel_flags(queue_id):
         return bool(row["cancel_requested"]), bool(row["force_cancel"])
     finally:
         conn.close()
+
+
+def is_queue_force_cancelled(queue_id):
+    """Whether *queue_id* was force-cancelled.
+
+    Polled by the shared download code in models/common/common.py (an upstream
+    hook) so a running ffmpeg/HLS download stops promptly on a force cancel.
+    """
+    return cancel_flags(queue_id)[1]
 
 
 def reset_stale_running():

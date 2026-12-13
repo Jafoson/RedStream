@@ -12,12 +12,15 @@ import threading
 import threading as _threading
 import time
 from pathlib import Path
-from typing import Optional
+from tempfile import TemporaryDirectory
 
 import ffmpeg
 import niquests
 
 from ...autodeps import DependencyManager
+from ...extractors.common import ProviderUnavailable
+from .http import PlayerLinkGone, PlayerVerificationTimeout
+from .numbering import EPISODE_URL_PREFIX
 
 try:
     from ...autodeps import get_player_path, get_syncplay_path
@@ -52,6 +55,9 @@ except ImportError:
 
 # Precompile regex for forbidden filename characters
 FORBIDDEN_CHARS = re.compile(r'[<>:"/\\|?*]')
+
+# Providers that already exhaust their own mirrors in one extractor call.
+SINGLE_ATTEMPT_PROVIDERS = frozenset({"MoflixClick"})
 
 
 def clean_title(title: str) -> str:
@@ -112,8 +118,21 @@ def _prepare_resolution_naming(self):
 
     marker = "__ANIWORLD_RESOLUTION__"
     _set_naming_resolution(self, marker)
-    pattern = glob.escape(str(self._episode_path)).replace(marker, "*")
-    candidates = [Path(path) for path in glob.glob(pattern)]
+    patterns = [self._episode_path]
+    if getattr(self, "season_episode_number", None) is not None:
+        from .naming import legacy_numbered_episode_paths, numbered_episode_path
+
+        patterns.extend(
+            numbered_episode_path(self, number, padding=padding)[1]
+            for number in {self.episode_number, self.season_episode_number}
+            for padding in (3, 2)
+        )
+        patterns.extend(path for _, path in legacy_numbered_episode_paths(self))
+    candidates = {
+        Path(path)
+        for pattern in patterns
+        for path in glob.glob(glob.escape(str(pattern)).replace(marker, "*"))
+    }
     for candidate in candidates:
         resolution = _read_container_resolution(candidate)
         _set_naming_resolution(self, resolution)
@@ -127,11 +146,55 @@ def _finalize_resolution_naming(self):
     if not _naming_template_uses_resolution():
         return
     old_path = self._episode_path
+    variant = None
+    if hasattr(self, "season_episode_number"):
+        from .naming import numbered_episode_path
+
+        numbers = dict.fromkeys((self.episode_number, self.season_episode_number))
+        variant = next(
+            (
+                (number, padding, legacy_folders)
+                for legacy_folders in (False, True)
+                for number in numbers
+                for padding in (3, 2)
+                if numbered_episode_path(
+                    self, number, padding=padding, legacy_folders=legacy_folders
+                )[1]
+                == old_path
+            ),
+            None,
+        )
     _set_naming_resolution(self, _read_container_resolution(old_path))
-    new_path = self._episode_path
+    if variant is None:
+        new_path = self._episode_path
+    else:
+        number, padding, legacy_folders = variant
+        _, new_path = numbered_episode_path(
+            self, number, padding=padding, legacy_folders=legacy_folders
+        )
     if new_path != old_path:
+        if new_path.exists():
+            raise ValueError(f"Resolution output path already exists: {new_path}")
         new_path.parent.mkdir(parents=True, exist_ok=True)
         os.replace(old_path, new_path)
+
+
+def _media_title(self):
+    """Player label; a conflicting old file only has to stop downloads."""
+    try:
+        return self._file_name
+    except ValueError:
+        if not hasattr(self, "season_episode_number"):
+            raise
+        from .naming import numbered_episode_path
+        from .numbering import season_episode_numbers_enabled
+
+        number = (
+            self.season_episode_number
+            if season_episode_numbers_enabled()
+            else self.episode_number
+        )
+        return numbered_episode_path(self, number)[1].stem
 
 
 def _progress_file_name(self):
@@ -196,28 +259,82 @@ def format_command_for_shell(cmd, windows: bool | None = None) -> str:
     return shlex.join([str(part) for part in cmd])
 
 
+def hls_output_kwargs(playlist_path):
+    """FFmpeg output options for this fork's HLS download layout.
+
+    Every finished download is a ``.m3u8`` VOD playlist plus ``<stem>_NNN.ts``
+    segments next to it:
+      hls_time=4            – 4-second segments (better seek granularity)
+      independent_segments  – each segment is independently decodable
+      hls_playlist_type=vod – marks the playlist as complete; enables random seek
+    """
+    playlist_path = Path(playlist_path)
+    return {
+        "format": "hls",
+        "hls_time": 4,
+        "hls_list_size": 0,
+        "hls_segment_filename": str(
+            playlist_path.parent / f"{playlist_path.stem}_%03d.ts"
+        ),
+        "hls_flags": "independent_segments",
+        "hls_playlist_type": "vod",
+        "start_number": 0,
+    }
+
+
+def remove_hls_output(playlist_path):
+    """Delete a (partial) HLS download: the playlist and its segments."""
+    playlist_path = Path(playlist_path).with_suffix(".m3u8")
+    try:
+        playlist_path.unlink(missing_ok=True)
+        for segment in playlist_path.parent.glob(f"{glob.escape(playlist_path.stem)}_*.ts"):
+            segment.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _probe_stream_languages(path, result):
+    try:
+        probe = ffmpeg.probe(path)
+    except ffmpeg.Error:
+        return
+    for stream in probe.get("streams", []):
+        lang = stream.get("tags", {}).get("language", "und")
+        if stream.get("codec_type") == "video":
+            result["video_langs"].add(lang)
+        elif stream.get("codec_type") == "audio":
+            result["audio_langs"].add(lang)
+
+
 def check_downloaded(episode_path):
+    """Whether *episode_path* is already on disk, and which languages it holds.
+
+    AniWorld/SerienStream/FilmPalast episodes are written as an HLS bundle (a
+    ``.m3u8`` playlist plus ``<stem>_NNN.ts`` segments) next to the templated
+    path, whatever its extension; that bundle counts as the download. Every
+    other backend writes a single file at exactly *episode_path* (upstream's
+    behaviour), so that file counts too.
+    """
+    episode_path = Path(episode_path).expanduser()
     result = {
         "exists": False,
         "video_langs": set(),
         "audio_langs": set(),
     }
 
-    # Normalise to the .m3u8 playlist path regardless of what extension was given
-    m3u8_path = (
-        episode_path
-        if episode_path.suffix == ".m3u8"
-        else episode_path.with_suffix(".m3u8")
-    )
-
-    if not m3u8_path.exists():
+    m3u8_path = episode_path.with_suffix(".m3u8")
+    if m3u8_path.is_file() and any(
+        m3u8_path.parent.glob(f"{glob.escape(m3u8_path.stem)}_*.ts")
+    ):
+        result["exists"] = True
+        _probe_stream_languages(m3u8_path, result)
         return result
 
-    # Require at least one segment file alongside the playlist
-    if not any(m3u8_path.parent.glob(f"{m3u8_path.stem}_*.ts")):
+    if episode_path.suffix == ".m3u8" or not episode_path.exists():
         return result
 
     result["exists"] = True
+    _probe_stream_languages(episode_path, result)
     return result
 
 
@@ -297,6 +414,14 @@ def _remove_empty_dirs(folder_path, base_folder, protected=None):
             pass
 
 
+def _remove_episode_dirs(self):
+    _remove_empty_dirs(
+        self._folder_path,
+        self._base_folder,
+        protected=getattr(self, "selected_path", None),
+    )
+
+
 def _cleanup_episode_download(self):
     """Remove partial files left by an interrupted or failed episode download."""
     for suffix in (
@@ -327,6 +452,9 @@ def _reset_provider_resolution_cache(self):
     for attr in list(vars(self)):
         if attr.endswith(("__redirect_url", "__provider_url")):
             setattr(self, attr, None)
+    clear_stream = getattr(self, "_clear_stream_url_cache", None)
+    if clear_stream is not None:
+        clear_stream()
 
 
 def _set_selected_provider(self, provider_name):
@@ -396,6 +524,8 @@ def _resolve_stream_url_with_fallback(self, action_name):
             _set_selected_provider(self, provider_name)
             _reset_provider_resolution_cache(self)
             return self.stream_url, provider_name
+        except PlayerVerificationTimeout:
+            raise
         except Exception as exc:
             provider_errors[provider_name] = exc
             logger.warning(
@@ -496,7 +626,7 @@ def get_ffmpeg_progress(queue_id=None):
         }
 
 
-def kill_active_ffmpeg(thread_id: Optional[int] = None):
+def kill_active_ffmpeg(thread_id: int | None = None):
     """Kill the FFmpeg process for *thread_id* (default: calling thread)."""
     tid = thread_id if thread_id is not None else _threading.current_thread().ident
     with _active_ffmpeg_procs_lock:
@@ -506,6 +636,19 @@ def kill_active_ffmpeg(thread_id: Optional[int] = None):
             proc.kill()
         except Exception:
             pass
+
+
+def _reset_ffmpeg_progress(active):
+    with _ffmpeg_progress_lock:
+        _ffmpeg_progress.update(
+            percent=0.0, time="", speed="", bandwidth="", active=active
+        )
+
+
+def _format_bandwidth(byte_count, seconds):
+    """Return "N.N MB/s", or "" when nothing measurable was transferred."""
+    per_second = byte_count / seconds if seconds > 0 else 0
+    return f"{per_second / 1024 / 1024:.1f} MB/s" if per_second > 0 else ""
 
 
 def _parse_ffmpeg_time(time_str):
@@ -534,6 +677,27 @@ def _print_cli_progress(percent, time_str, speed_str, label=""):
 
 class DownloadCancelled(Exception):
     """Raised when we killed the download ourselves, not when it failed."""
+
+
+def _download_queue_id():
+    from ...playwright.captcha import _local
+
+    return getattr(_local, "queue_id", None)
+
+
+def _force_cancel_requested(queue_id=None):
+    """Whether the web queue force-cancelled this download."""
+    try:
+        if queue_id is None:
+            queue_id = _download_queue_id()
+        if queue_id is None:
+            return False
+
+        from ...web.db import is_queue_force_cancelled
+
+        return is_queue_force_cancelled(queue_id)
+    except Exception:
+        return False
 
 
 def _run_ffmpeg_with_progress(node, overwrite_output=True, label=""):
@@ -611,10 +775,7 @@ def _run_ffmpeg_with_progress(node, overwrite_output=True, label=""):
     total_duration = 0.0
     cancelled = False
 
-    with _ffmpeg_progress_lock:
-        _ffmpeg_progress.update(
-            percent=0.0, time="", speed="", bandwidth="", active=True
-        )
+    _reset_ffmpeg_progress(active=True)
 
     try:
         while True:
@@ -666,12 +827,9 @@ def _run_ffmpeg_with_progress(node, overwrite_output=True, label=""):
                     size_kb = size_val * (1024 if size_unit == "m" else 1)
                     now = time.monotonic()
                     if last_size_kb is not None and last_size_ts is not None:
-                        dt = now - last_size_ts
-                        if dt > 0:
-                            kb_per_sec = (size_kb - last_size_kb) / dt
-                            if kb_per_sec > 0:
-                                mb_per_sec = kb_per_sec / 1024
-                                cur_bw_str = f"{mb_per_sec:.1f} MB/s"
+                        cur_bw_str = _format_bandwidth(
+                            (size_kb - last_size_kb) * 1024, now - last_size_ts
+                        )
                     last_size_kb = size_kb
                     last_size_ts = now
 
@@ -710,18 +868,11 @@ def _run_ffmpeg_with_progress(node, overwrite_output=True, label=""):
                     process.kill()
                     break
 
-                try:
-                    from ...playwright.captcha import _local
-                    from ...web.db import is_queue_force_cancelled
-
-                    qid = getattr(_local, "queue_id", None)
-                    if qid is not None and is_queue_force_cancelled(qid):
-                        logger.info("[FFmpeg] Force cancel requested, stopping.")
-                        cancelled = True
-                        process.kill()
-                        break
-                except Exception:
-                    pass
+                if _force_cancel_requested():
+                    logger.info("[FFmpeg] Force cancel requested, stopping.")
+                    cancelled = True
+                    process.kill()
+                    break
             elif line_str:
                 # Try to capture total duration from ffmpeg header
                 if total_duration == 0.0:
@@ -750,10 +901,7 @@ def _run_ffmpeg_with_progress(node, overwrite_output=True, label=""):
         reader_thread.join(timeout=5)
         raise
     finally:
-        with _ffmpeg_progress_lock:
-            _ffmpeg_progress.update(
-                percent=0.0, time="", speed="", bandwidth="", active=False
-            )
+        _reset_ffmpeg_progress(active=False)
         with _active_ffmpeg_procs_lock:
             if _active_ffmpeg_procs.get(_tid) is process:
                 _active_ffmpeg_procs.pop(_tid, None)
@@ -787,6 +935,10 @@ def _finalize_episode(temp_path, episode_path, label="", owner=None):
     file honest. Stream copy is tried first; only a codec the target container
     cannot hold forces a re-encode.
     """
+    if owner is not None:
+        for name in vars(owner):
+            if name.endswith("__is_downloaded"):
+                setattr(owner, name, None)
     source_ext = temp_path.suffix.lower().lstrip(".")
     target_ext = episode_path.suffix.lower().lstrip(".")
 
@@ -797,7 +949,7 @@ def _finalize_episode(temp_path, episode_path, label="", owner=None):
         return
 
     converted = episode_path.with_suffix(f".convert.{target_ext}")
-    output_kwargs = {"c": "copy"}
+    output_kwargs = {"c": "copy", "map": "0"}
     if target_ext == "mp4":
         output_kwargs["movflags"] = "+faststart"
 
@@ -817,6 +969,7 @@ def _finalize_episode(temp_path, episode_path, label="", owner=None):
         _run_ffmpeg_with_progress(
             ffmpeg.input(str(temp_path)).output(
                 str(converted),
+                map="0",
                 vcodec="libx264",
                 preset="veryfast",
                 crf=20,
@@ -855,15 +1008,14 @@ def _download_direct_http(episode_path, stream_url, file_name):
         last_ts = time.monotonic()
         last_bytes = 0
 
-        with _ffmpeg_progress_lock:
-            _ffmpeg_progress.update(
-                percent=0.0, time="", speed="", bandwidth="", active=True
-            )
+        _reset_ffmpeg_progress(active=True)
 
         with open(temp_file, "wb") as f:
             for chunk in resp.iter_content(chunk_size=1024 * 1024):
                 f.write(chunk)
                 downloaded += len(chunk)
+                if _force_cancel_requested():
+                    raise DownloadCancelled("Download cancelled")
 
                 if total:
                     pct = downloaded / total * 100
@@ -874,8 +1026,7 @@ def _download_direct_http(episode_path, stream_url, file_name):
                     dt = now - last_ts
                     bw_str = ""
                     if dt > 0.5:
-                        bw = (downloaded - last_bytes) / dt / 1024 / 1024
-                        bw_str = f"{bw:.1f} MB/s"
+                        bw_str = _format_bandwidth(downloaded - last_bytes, dt)
                         last_ts = now
                         last_bytes = downloaded
 
@@ -905,10 +1056,30 @@ def _download_direct_http(episode_path, stream_url, file_name):
             temp_file.unlink()
         raise
     finally:
-        with _ffmpeg_progress_lock:
-            _ffmpeg_progress.update(
-                percent=0.0, time="", speed="", bandwidth="", active=False
-            )
+        _reset_ffmpeg_progress(active=False)
+
+
+def _local_hls_inputs(video_path, audio_path):
+    video = ffmpeg.input(str(video_path))
+    if audio_path is not None:
+        return video.video, ffmpeg.input(str(audio_path)).audio
+    return (video,)
+
+
+def _assemble_local_hls(
+    video_path, audio_path, output_path, video_codec, stream_metadata, label
+):
+    """Write downloaded HLS media to one file, using separate audio when present."""
+    _run_ffmpeg_with_progress(
+        ffmpeg.output(
+            *_local_hls_inputs(video_path, audio_path),
+            str(output_path),
+            vcodec=video_codec,
+            acodec="copy",
+            **stream_metadata,
+        ),
+        label=label,
+    )
 
 
 def _download_hls_stream(
@@ -918,15 +1089,16 @@ def _download_hls_stream(
     ep_label = file_name or ""
     temp_full = episode_path.with_suffix(".temp_full.mkv")
     temp_prefix = episode_path.with_suffix(".hanime_hls")
+    stream_metadata = {"metadata:s:a:0": f"language={audio_lang}"}
 
     try:
         logger.debug(f"[DOWNLOADING] {ep_label} via HLS stream")
         video_codec = get_video_codec()
-        from ...config import DEFAULT_USER_AGENT
+        from ...config import DEFAULT_USER_AGENT, GLOBAL_SESSION
         from .hls import HLSUnsupported, cleanup_temp_files, download_hls_parallel
 
         headers = {
-            "User-Agent": DEFAULT_USER_AGENT,
+            "User-Agent": GLOBAL_SESSION.headers.get("User-Agent", DEFAULT_USER_AGENT),
             "Referer": "https://hanime.tv/",
             "Origin": "https://hanime.tv",
         }
@@ -945,35 +1117,28 @@ def _download_hls_stream(
             written = []
 
         if written:
-            if len(written) > 1:
-                node = ffmpeg.output(
-                    ffmpeg.input(str(written[0])).video,
-                    ffmpeg.input(str(written[1])).audio,
-                    str(temp_full),
-                    vcodec=video_codec,
-                    acodec="copy",
-                    **{"metadata:s:a:0": f"language={audio_lang}"},
-                )
-            else:
-                node = ffmpeg.input(str(written[0])).output(
-                    str(temp_full),
-                    vcodec=video_codec,
-                    acodec="copy",
-                    **{"metadata:s:a:0": f"language={audio_lang}"},
-                )
-            _run_ffmpeg_with_progress(node, label=ep_label)
+            _assemble_local_hls(
+                written[0],
+                written[1] if len(written) > 1 else None,
+                temp_full,
+                video_codec,
+                stream_metadata,
+                ep_label,
+            )
         else:
             _download_full_stream(
                 stream_url,
                 temp_full,
                 {
                     "reconnect": 1,
-                    "reconnect_streamed": 1,
                     "reconnect_delay_max": 30,
                     "allowed_extensions": "ALL",
+                    "headers": "".join(
+                        f"{key}: {value}\r\n" for key, value in headers.items()
+                    ),
                 },
                 headers,
-                {"metadata:s:a:0": f"language={audio_lang}"},
+                stream_metadata,
                 video_codec,
                 ep_label,
                 audio_lang,
@@ -1019,6 +1184,8 @@ def download_hanime(self):
                 owner=self,
             )
             return
+        except DownloadCancelled:
+            raise
         except Exception as exc:
             last_error = exc
             if attempt < 3:
@@ -1045,10 +1212,36 @@ class _HLSManualUnsupported(Exception):
 _HLS_MEDIA_EXTS = (".ts", ".m4s", ".mp4", ".m4a", ".m4v", ".aac", ".mp3", ".mov")
 
 
-def _fetch_hls_segment(session, seg_url, headers, hosts, timeout=90):
+def _fetch_hls_byte_range(session, url, headers, timeout, byte_range):
+    start, end = byte_range
+    expected_size = end - start + 1
+    headers = {**headers, "Range": f"bytes={start}-{end}"}
+    error = f"Invalid HLS byte-range response for {start}-{end}"
+
+    with session.get(url, headers=headers, timeout=timeout, stream=True) as resp:
+        resp.raise_for_status()
+        content_range = resp.headers.get("Content-Range", "").lower()
+        if resp.status_code != 206 or not content_range.startswith(
+            f"bytes {start}-{end}/"
+        ):
+            raise ValueError(error)
+
+        data = bytearray()
+        for chunk in resp.iter_content(chunk_size=min(64 * 1024, expected_size + 1)):
+            if len(data) + len(chunk) > expected_size:
+                raise ValueError(error)
+            data.extend(chunk)
+        if len(data) != expected_size:
+            raise ValueError(error)
+        return data
+
+
+def _fetch_hls_segment(
+    session, seg_url, headers, hosts, timeout=90, *, byte_range=None
+):
     """Download one HLS segment, failing over across mirror hosts.
 
-    cineby serves every segment from a rotating pool of mirror hosts that all
+    Some hosters serve segments from a rotating pool of mirror hosts that all
     return byte-identical content, so a single host's transient failure (e.g. a
     Cloudflare 522 origin timeout) no longer has to abort the whole download — we
     retry the same path on the other mirrors (two passes, short backoff) before
@@ -1063,6 +1256,10 @@ def _fetch_hls_segment(session, seg_url, headers, hosts, timeout=90):
         for host in ordered:
             url = urlunparse(parsed._replace(netloc=host))
             try:
+                if byte_range is not None:
+                    return _fetch_hls_byte_range(
+                        session, url, headers, timeout, byte_range
+                    )
                 resp = session.get(url, headers=headers, timeout=timeout)
                 resp.raise_for_status()
                 return resp.content
@@ -1073,28 +1270,54 @@ def _fetch_hls_segment(session, seg_url, headers, hosts, timeout=90):
     raise last_exc
 
 
-def _hls_uris(playlist, base_url):
+def _manual_hls_segments(playlist, base_url):
     from urllib.parse import urljoin
 
-    return [
-        urljoin(base_url, line.strip())
-        for line in playlist.splitlines()
-        if line.strip() and not line.startswith("#")
-    ]
+    from .hls import BYTE_RANGE_TAG
+
+    segments = []
+    pending = None
+    for line in playlist.splitlines():
+        line = line.strip()
+        if line.startswith(f"{BYTE_RANGE_TAG}:"):
+            match = re.fullmatch(r"([0-9]+)(?:@([0-9]+))?", line.split(":", 1)[1])
+            if pending is not None or not match or int(match[1]) == 0:
+                raise _HLSManualUnsupported("invalid byte range")
+            pending = match
+        elif line and not line.startswith("#"):
+            url = urljoin(base_url, line)
+            byte_range = None
+            if pending is not None:
+                if pending[2] is not None:
+                    start = int(pending[2])
+                else:
+                    previous_url, previous_range = (
+                        segments[-1] if segments else (None, None)
+                    )
+                    if previous_url != url or previous_range is None:
+                        raise _HLSManualUnsupported("byte range has no previous offset")
+                    start = previous_range[1] + 1
+                byte_range = (start, start + int(pending[1]) - 1)
+                pending = None
+            segments.append((url, byte_range))
+    if pending is not None:
+        raise _HLSManualUnsupported("byte range has no segment")
+    return segments
 
 
-def _download_hls_manual(m3u8_url, headers, temp_ts, label=""):
-    """Fetch an HLS media playlist's segments over plain HTTP into `temp_ts`.
+def _download_hls_manual(
+    m3u8_url, headers, temp_ts, label="", preferred_audio_lang=None
+):
+    """Fetch HLS segments over HTTP and return the video and optional audio paths.
 
-    Some hosters (cineby) disguise their segments with non-media extensions
+    Some hosters disguise their segments with non-media extensions
     (`.jpg`, `.css`, `.txt`) served from rotating hosts. Strict FFmpeg builds
     refuse those through the HLS demuxer even with `-allowed_extensions ALL`, so
     we bypass the demuxer entirely: download each segment ourselves (they are
     plain MPEG-TS) and concatenate them, then let FFmpeg remux the local file.
 
     Raises `_HLSManualUnsupported` for playlists this simple path shouldn't take
-    over (a master with no usable variant, AES-encrypted segments, or ordinary
-    `.ts` segments that FFmpeg already handles well).
+    over, such as encrypted or ordinary media segments.
     """
     session = niquests.Session()
     req_headers = {"Accept-Encoding": "identity"}
@@ -1106,20 +1329,50 @@ def _download_hls_manual(m3u8_url, headers, temp_ts, label=""):
     if "#EXTM3U" not in playlist:
         raise _HLSManualUnsupported("not an m3u8 playlist")
 
-    # Master playlist → follow the last (usually highest-quality) variant.
+    # Master playlist → follow the highest-bandwidth variant, as hls.py does.
     if "#EXT-X-STREAM-INF" in playlist:
-        variants = _hls_uris(playlist, m3u8_url)
+        from .hls import (
+            HLSUnsupported,
+            _best_variant,
+            _default_headers,
+            _download_hls_playlists,
+            _parse_master_playlist,
+            _select_audio_rendition,
+        )
+
+        variants, renditions = _parse_master_playlist(playlist, m3u8_url)
         if not variants:
             raise _HLSManualUnsupported("master playlist with no variants")
-        m3u8_url = variants[-1]
+        variant = _best_variant(variants)
+        audio = _select_audio_rendition(
+            renditions, variant.audio_group, preferred_audio_lang
+        )
+        if audio is not None:
+            try:
+                video_path, audio_path = _download_hls_playlists(
+                    variant.uri,
+                    audio.uri,
+                    temp_ts,
+                    _default_headers(req_headers),
+                    label,
+                )
+            except HLSUnsupported as exc:
+                raise _HLSManualUnsupported(str(exc)) from exc
+            return video_path, audio_path
+
+        m3u8_url = variant.uri
         resp = session.get(m3u8_url, headers=req_headers, timeout=30)
         resp.raise_for_status()
         playlist = resp.text
 
     if "#EXT-X-KEY" in playlist:
         raise _HLSManualUnsupported("encrypted playlist")
+    # fMP4 segments are unreadable without their init segment, which plain
+    # concatenation would leave out
+    if "#EXT-X-MAP" in playlist:
+        raise _HLSManualUnsupported("fMP4 playlist with an init segment")
 
-    segments = _hls_uris(playlist, m3u8_url)
+    segments = _manual_hls_segments(playlist, m3u8_url)
     if not segments:
         raise _HLSManualUnsupported("no segments")
 
@@ -1127,7 +1380,7 @@ def _download_hls_manual(m3u8_url, headers, temp_ts, label=""):
         path = url.split("?", 1)[0].lower()
         return path.endswith(_HLS_MEDIA_EXTS)
 
-    if all(_is_standard(url) for url in segments):
+    if all(_is_standard(url) for url, _ in segments):
         raise _HLSManualUnsupported("standard segments (leave to ffmpeg)")
 
     # Pool of interchangeable mirror hosts to fail a segment over to (see
@@ -1136,7 +1389,7 @@ def _download_hls_manual(m3u8_url, headers, temp_ts, label=""):
 
     seg_hosts = list(
         dict.fromkeys(
-            [urlparse(u).netloc for u in segments] + [urlparse(m3u8_url).netloc]
+            [urlparse(url).netloc for url, _ in segments] + [urlparse(m3u8_url).netloc]
         )
     )
 
@@ -1145,8 +1398,14 @@ def _download_hls_manual(m3u8_url, headers, temp_ts, label=""):
     logger.debug(f"[DOWNLOADING] {ep} via manual HLS ({total} segments)")
     try:
         with open(temp_ts, "wb") as out:
-            for index, seg_url in enumerate(segments, start=1):
-                out.write(_fetch_hls_segment(session, seg_url, req_headers, seg_hosts))
+            for index, (seg_url, byte_range) in enumerate(segments, start=1):
+                out.write(
+                    _fetch_hls_segment(
+                        session, seg_url, req_headers, seg_hosts, byte_range=byte_range
+                    )
+                )
+                if _force_cancel_requested():
+                    raise DownloadCancelled("Download cancelled")
                 percent = round(index / total * 100, 1)
                 with _ffmpeg_progress_lock:
                     _ffmpeg_progress.update(
@@ -1163,16 +1422,32 @@ def _download_hls_manual(m3u8_url, headers, temp_ts, label=""):
             pass
         raise
     finally:
-        with _ffmpeg_progress_lock:
-            _ffmpeg_progress.update(
-                percent=0.0, time="", speed="", bandwidth="", active=False
+        _reset_ffmpeg_progress(active=False)
+    return temp_ts, None
+
+
+def download_provider_hls(stream_url, headers, output_path):
+    """Handle --provider-url playlists with disguised segments such as Vidara's .js."""
+    with TemporaryDirectory(dir=output_path.parent) as workdir:
+        try:
+            video, audio = _download_hls_manual(
+                stream_url, headers, Path(workdir) / "video.ts", output_path.name
             )
+        except _HLSManualUnsupported:
+            return False
+        hls_kwargs = (
+            hls_output_kwargs(output_path) if output_path.suffix == ".m3u8" else {}
+        )
+        ffmpeg.output(
+            *_local_hls_inputs(video, audio), str(output_path), c="copy", **hls_kwargs
+        ).run()
+        return True
 
 
 def _hls_rendition_download(stream_url, temp_prefix, headers, audio_code, ep_label):
     """Fetch an HLS stream, selecting the ``audio_code`` audio rendition.
 
-    Used when the wanted audio (e.g. a German dub on cineby) is a *separate*
+    Used when the wanted audio is a *separate*
     ``#EXT-X-MEDIA:TYPE=AUDIO`` rendition inside a multi-audio master rather than
     the muxed default — the plain FFmpeg/manual paths would grab the default
     track instead. Returns ``(video_path, audio_path)`` (``audio_path`` is None
@@ -1216,25 +1491,30 @@ def _download_full_stream(
     normal/encrypted playlists, which then take the FFmpeg path.
     """
     if ".m3u8" in stream_url.split("?", 1)[0].lower():
+        from .hls import cleanup_temp_files
+
         temp_ts = temp_full.with_suffix(".seg.ts")
         try:
-            _download_hls_manual(stream_url, headers, temp_ts, ep_label)
+            video_path, audio_path = _download_hls_manual(
+                stream_url, headers, temp_ts, ep_label, preferred_audio_lang=audio_code
+            )
         except _HLSManualUnsupported as exc:
             logger.debug(f"[HLS] manual fetch not used ({exc}); using FFmpeg")
         else:
             try:
-                _run_ffmpeg_with_progress(
-                    ffmpeg.input(str(temp_ts)).output(
-                        str(temp_full),
-                        vcodec=video_codec,
-                        acodec="copy",
-                        **stream_metadata,
-                    ),
-                    label=ep_label,
+                _assemble_local_hls(
+                    video_path,
+                    audio_path,
+                    temp_full,
+                    video_codec,
+                    stream_metadata,
+                    ep_label,
                 )
                 return
             finally:
                 temp_ts.unlink(missing_ok=True)
+                if audio_path is not None:
+                    cleanup_temp_files(temp_ts)
 
     _run_ffmpeg_with_progress(
         ffmpeg.input(stream_url, **input_kwargs).output(
@@ -1257,20 +1537,22 @@ def download(self):
     provider_order = _get_provider_attempt_order(self)
     provider_errors = {}
     _prepare_resolution_naming(self)
+    episode_metadata = {}
+    if hasattr(self, "season_episode_number"):
+        episode_metadata["metadata"] = f"comment={EPISODE_URL_PREFIX}{self.url}"
 
     for provider_index, provider_name in enumerate(provider_order):
         _set_selected_provider(self, provider_name)
 
-        for attempt in range(1, max_retries + 1):
+        # MoflixClick's extractor already checks each advertised HLS mirror.
+        # Repeating a failed full download three times can leave its queue item
+        # at 0% for minutes before trying another provider or reporting failure.
+        provider_retries = (
+            1 if provider_name in SINGLE_ATTEMPT_PROVIDERS else max_retries
+        )
+        for attempt in range(1, provider_retries + 1):
             try:
                 _reset_provider_resolution_cache(self)
-                stream_url = self.stream_url
-                hls_output = self._episode_path.with_suffix(".m3u8")
-                check = check_downloaded(hls_output)
-                if check["exists"]:
-                    logger.debug(f"[SKIPPED] {self._file_name}")
-                    return
-
                 headers = PROVIDER_HEADERS_D.get(provider_name, {})
                 check = check_downloaded(self._episode_path)
                 input_kwargs = {
@@ -1278,12 +1560,6 @@ def download(self):
                     "reconnect_streamed": 1,
                     "reconnect_delay_max": 30,  # wait up to 30s for connection recovery
                 }
-                # Cineby (and some other hosters) disguise their HLS segments with
-                # non-.ts extensions like .jpg; ffmpeg 7+ refuses those by default
-                # ("not in allowed_segment_extensions"), so allow every segment
-                # extension for m3u8 inputs.
-                if ".m3u8" in (stream_url or "").split("?", 1)[0].lower():
-                    input_kwargs["allowed_extensions"] = "ALL"
                 if headers:
                     header_list = [f"{k}: {v}" for k, v in headers.items()]
                     input_kwargs["headers"] = "\r\n".join(header_list) + "\r\n"
@@ -1313,32 +1589,34 @@ def download(self):
                         else LANG_CODE_MAP[sub_enum]
                     )
 
+                if check.get("exists"):
+                    logger.debug(f"[SKIPPED] {self._file_name}")
+                    return
+
+                stream_url = self.stream_url
+                # Some hosters disguise HLS segments as images. FFmpeg needs
+                # these extensions allowed when fetching an m3u8 source.
+                if ".m3u8" in (stream_url or "").split("?", 1)[0].lower():
+                    input_kwargs["allowed_extensions"] = "ALL"
+                    # With a chunked playlist response this makes FFmpeg
+                    # reload the playlist endlessly instead of reading segments.
+                    del input_kwargs["reconnect_streamed"]
+
                 os.makedirs(self._folder_path, exist_ok=True)
 
                 ep_label = _progress_file_name(self)
 
-                segment_filename = str(
-                    self._episode_path.parent / (self._episode_path.stem + "_%03d.ts")
-                )
-                # Streaming-optimised HLS output:
-                #   hls_time=4          – 4-second segments (better seek granularity)
-                #   independent_segments – each segment is independently decodable
-                #   hls_playlist_type=vod – marks playlist as complete; enables random seek
-                hls_kwargs = {
-                    "format": "hls",
-                    "hls_time": 4,
-                    "hls_list_size": 0,
-                    "hls_segment_filename": segment_filename,
-                    "hls_flags": "independent_segments",
-                    "hls_playlist_type": "vod",
-                    "start_number": 0,
-                }
+                hls_output = self._episode_path.with_suffix(".m3u8")
+                hls_kwargs = hls_output_kwargs(hls_output)
 
                 logger.debug(
                     f"[DOWNLOADING] full stream (audio + video) via {provider_name}"
                 )
 
-                stream_metadata = {"metadata:s:a:0": f"language={audio_code}"}
+                stream_metadata = {
+                    **episode_metadata,
+                    "metadata:s:a:0": f"language={audio_code}",
+                }
                 if sub_video_code:
                     stream_metadata["metadata:s:v:0"] = f"language={sub_video_code}"
 
@@ -1354,61 +1632,29 @@ def download(self):
                 )
                 return
 
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, DownloadCancelled, PlayerVerificationTimeout):
+                # Clean up without opening another browser or trying another provider.
+                remove_hls_output(self._episode_path)
                 _cleanup_episode_download(self)
-                _remove_empty_dirs(
-                    self._folder_path,
-                    self._base_folder,
-                    protected=getattr(self, "selected_path", None),
-                )
-                raise
-
-            except DownloadCancelled:
-                # The user stopped this, so clean up and get out instead of
-                # logging a failure and trying the next provider.
-                _cleanup_episode_download(self)
-                if self._episode_path.exists():
-                    self._episode_path.unlink()
-                _remove_empty_dirs(
-                    self._folder_path,
-                    self._base_folder,
-                    protected=getattr(self, "selected_path", None),
-                )
+                _remove_episode_dirs(self)
                 raise
 
             except Exception as e:
                 # Clean up any partial HLS output on failure
-                hls_partial = self._episode_path.with_suffix(".m3u8")
-                if hls_partial.exists():
-                    hls_partial.unlink()
-                stem = self._episode_path.stem
-                for ts_file in self._episode_path.parent.glob(f"{stem}_*.ts"):
-                    ts_file.unlink()
+                remove_hls_output(self._episode_path)
 
-                try:
-                    from ...playwright.captcha import _local
-                    from ...web.db import is_queue_force_cancelled
-
-                    qid = getattr(_local, "queue_id", None)
-                    if qid is not None and is_queue_force_cancelled(qid):
-                        if self._episode_path.exists():
-                            self._episode_path.unlink()
-                        _remove_empty_dirs(
-                            self._folder_path,
-                            self._base_folder,
-                            protected=getattr(self, "selected_path", None),
-                        )
-                        raise
-                except Exception as inner_e:
-                    if inner_e is e:
-                        raise
+                if _force_cancel_requested():
+                    _remove_episode_dirs(self)
+                    raise
 
                 provider_errors[provider_name] = e
                 logger.warning(
-                    f"Download attempt {attempt}/{max_retries} failed for provider "
+                    f"Download attempt {attempt}/{provider_retries} failed for provider "
                     f"{provider_name}: {e}"
                 )
-                if attempt < max_retries:
+                if attempt < provider_retries and not isinstance(
+                    e, (PlayerLinkGone, ProviderUnavailable)
+                ):
                     logger.debug(f"Retrying download with provider {provider_name}...")
                     continue
 
@@ -1420,12 +1666,9 @@ def download(self):
                         f"Falling back from provider {provider_name} to "
                         f"{next_provider} for {getattr(self, 'url', 'episode')}"
                     )
+                break
 
-    _remove_empty_dirs(
-        self._folder_path,
-        self._base_folder,
-        protected=getattr(self, "selected_path", None),
-    )
+    _remove_episode_dirs(self)
     if provider_errors:
         raise RuntimeError(
             _build_provider_failure_message("Download", provider_errors)
@@ -1433,37 +1676,41 @@ def download(self):
     raise RuntimeError("Download failed: no providers available")
 
 
-def watch(self):
-    """Watch the current episode with provider headers."""
-
-    print(f"[WATCHING] {self._file_name}")
-
-    player_path = str(get_player_path())
-    provider_order = _get_provider_attempt_order(self)
-    provider_errors = {}
-
+def _mpv_args(self, title):
+    """AniSkip flags (when enabled) followed by the base mpv options."""
     # AniSkip: AniWorld only; ignore for serienstream.to
     aniskip_enabled = os.getenv("ANIWORLD_ANISKIP", "0") == "1"
-    if aniskip_enabled and hasattr(self, "skip_times"):
-        skip_times = self.skip_times
-    else:
-        skip_times = None
+    skip_times = getattr(self, "skip_times", None) if aniskip_enabled else None
 
     if skip_times:
         from ...aniskip import build_mpv_flags, setup_aniskip
 
         setup_aniskip()
-        skip_flags = build_mpv_flags(skip_times).split()
+        skip_flags = build_mpv_flags(skip_times)
         logger.debug(f"[SKIP TIMES FOUND]: {skip_flags}")
     else:
         skip_flags = []
 
-    base_args = [
+    return [
+        *skip_flags,
         "--no-ytdl",
         "--fs",
         "--quiet",
-        f"--force-media-title={self._file_name}",
+        f"--force-media-title={title}",
     ]
+
+
+def watch(self):
+    """Watch the current episode with provider headers."""
+
+    title = _media_title(self)
+    print(f"[WATCHING] {title}")
+
+    player_path = str(get_player_path())
+    provider_order = _get_provider_attempt_order(self)
+    provider_errors = {}
+
+    mpv_args = _mpv_args(self, title)
 
     for provider_index, provider_name in enumerate(provider_order):
         _set_selected_provider(self, provider_name)
@@ -1476,10 +1723,7 @@ def watch(self):
                 headers = PROVIDER_HEADERS_W.get(provider_name, {})
                 cmd = _build_blocking_player_command(player_path, stream_url)
 
-                if skip_flags:
-                    cmd.extend(skip_flags)
-
-                cmd.extend(base_args)
+                cmd.extend(mpv_args)
 
                 if headers:
                     cmd.extend(_build_player_header_args(headers))
@@ -1489,13 +1733,17 @@ def watch(self):
                 if process.returncode != 0:
                     raise RuntimeError(f"player exited with code {process.returncode}")
                 return
+            except PlayerVerificationTimeout:
+                raise
             except Exception as e:
                 provider_errors[provider_name] = e
                 logger.warning(
                     f"Watch attempt {attempt}/{max_retries} failed for provider "
                     f"{provider_name}: {e}"
                 )
-                if attempt < max_retries:
+                if attempt < max_retries and not isinstance(
+                    e, (PlayerLinkGone, ProviderUnavailable)
+                ):
                     logger.debug(f"Retrying watch with provider {provider_name}...")
                     continue
 
@@ -1507,6 +1755,7 @@ def watch(self):
                         f"Falling back from provider {provider_name} to "
                         f"{next_provider} for {getattr(self, 'url', 'episode')}"
                     )
+                break
 
     if provider_errors:
         raise RuntimeError(
@@ -1518,11 +1767,8 @@ def watch(self):
 def syncplay(self):
     """Syncplay an episode (AniWorld + serienstream.to)."""
 
-    print(f"[Syncplaying] {self._file_name}")
-
-    # TODO: implement IINA support for syncplay (Syncplay may not detect IINA binary reliably)
-    # Force mpv for now (get_player_path() reads this env var)
-    os.environ["ANIWORLD_USE_IINA"] = "0"
+    title = _media_title(self)
+    print(f"[Syncplaying] {title}")
 
     stream_url, provider_name = _resolve_stream_url_with_fallback(self, "Syncplay")
 
@@ -1539,11 +1785,16 @@ def syncplay(self):
             syncplay_username = "AniWorld-Downloader"
 
     room = "AniWorld"
-    file_name = self._file_name.replace(" ", "_")
+    file_name = title.replace(" ", "_")
+    if hasattr(self, "season_episode_number"):
+        from .naming import numbered_episode_path
+
+        # Keep room IDs stable across title numbering and existing file names.
+        file_name = numbered_episode_path(self, self.season_episode_number)[
+            1
+        ].stem.replace(" ", "_")
 
     if syncplay_password:
-        # Log what we're using to derive the room (helps debugging)
-        logger.debug(f"{room}-{file_name}-{syncplay_password}")
         room += (
             "-"
             + hashlib.sha256(f"-{file_name}-{syncplay_password}".encode()).hexdigest()
@@ -1567,7 +1818,7 @@ def syncplay(self):
         "--name",
         syncplay_username,
         "--player-path",
-        str(get_player_path()),
+        str(get_player_path(use_iina=False)),
         stream_url,
         # "/Users/phoenixthrush/Downloads/Caramelldansen.webm",
     ]
@@ -1575,22 +1826,7 @@ def syncplay(self):
     # MPV flags come after this
     cmd.append("--")
 
-    aniskip_enabled = os.getenv("ANIWORLD_ANISKIP", "0") == "1"
-    skip_times = None
-    if aniskip_enabled and hasattr(self, "skip_times"):
-        skip_times = self.skip_times
-
-    if skip_times:
-        from ...aniskip import build_mpv_flags, setup_aniskip
-
-        setup_aniskip()
-        skip_flags = build_mpv_flags(skip_times).split()
-        cmd.extend(skip_flags)
-        logger.debug(f"[SKIP TIMES FOUND]: {skip_flags}")
-
-    cmd.extend(
-        ["--no-ytdl", "--fs", "--quiet", f"--force-media-title={self._file_name}"]
-    )
+    cmd.extend(_mpv_args(self, title))
 
     headers = PROVIDER_HEADERS_W.get(provider_name, {})
 

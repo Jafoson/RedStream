@@ -2,11 +2,11 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from niquests.exceptions import RequestException
+
 try:
     from ..config import GLOBAL_SESSION, MPV_SCRIPTS_DIR, logger
-    # from .jikan import get_all_seasons_by_query
 except ImportError:
-    # from aniworld.aniskip import get_all_seasons_by_query
     from aniworld.config import GLOBAL_SESSION, MPV_SCRIPTS_DIR, logger
 
 ANISKIP_API_URL = "https://api.aniskip.com/v1/skip-times/{}/{}?types=op&types=ed"
@@ -45,9 +45,14 @@ def setup_aniskip():
 
 def get_skip_times(mal_id: int, episode_number: int):
     url = ANISKIP_API_URL.format(mal_id, episode_number)
-    res = GLOBAL_SESSION.get(url)
-    if res.status_code == 200:
-        return res.json()
+    try:
+        response = GLOBAL_SESSION.get(
+            url, headers={"Accept-Encoding": "gzip, deflate"}, timeout=10
+        )
+        if response.status_code == 200:
+            return response.json()
+    except (RequestException, ValueError) as exc:
+        logger.warning("Could not read AniSkip timings: %s", exc)
     return None
 
 
@@ -56,13 +61,13 @@ def ftoi(seconds: float) -> int:
     return round(seconds * 1000)
 
 
-def build_mpv_flags(skip_data) -> str:
+def build_mpv_flags(skip_data) -> list[str]:
     """
     Build MPV command flags based on AniSkip API response.
-    Returns a string with --chapters-file and --script-opts options.
+    Return separate arguments so chapter paths containing spaces stay intact.
     """
     if not skip_data or skip_data.get("found") is not True:
-        return ""
+        return []
 
     options_list = []
     with tempfile.NamedTemporaryFile("w", delete=False) as chapters_file:
@@ -80,7 +85,10 @@ def build_mpv_flags(skip_data) -> str:
 
     options_str = ",".join(options_list)
 
-    return f"--chapters-file={chapters_file.name} --script-opts={options_str}"
+    return [
+        f"--chapters-file={chapters_file.name}",
+        f"--script-opts={options_str}",
+    ]
 
 
 if __name__ == "__main__":

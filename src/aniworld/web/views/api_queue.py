@@ -1,10 +1,10 @@
 """Download queue and captcha endpoints."""
 
-from flask import Response, current_app, jsonify, request
+from flask import Response, jsonify, request
 
 from ...logger import get_logger
 from .. import db, worker
-from ..media import mangafire_format
+from ..media import SELF_HOSTED_LANGUAGES, mangafire_format
 from ..settings_store import english_sub_disabled
 
 logger = get_logger(__name__)
@@ -35,27 +35,26 @@ def register(bp):
     )
 
 
-def _current_username():
-    if not current_app.config.get("AUTH_ENABLED", False):
-        return None
-    from ..auth import current_username
-
-    return current_username()
-
-
 def start_download():
     data = request.get_json(silent=True) or {}
     episodes = data.get("episodes") or []
-    if not episodes:
+    if not episodes or not isinstance(episodes, list):
         return jsonify({"error": "episodes list is required"}), 400
 
     language = data.get("language", "German Dub")
-    if language == "English Sub" and english_sub_disabled():
+    provider = data.get("provider", "VOE")
+    # Self-hosted sites only carry English Sub, the setting would lock them out
+    if (
+        language == "English Sub"
+        and provider not in SELF_HOSTED_LANGUAGES
+        and english_sub_disabled()
+    ):
         return jsonify({"error": "English Sub downloads are disabled"}), 403
 
-    provider = data.get("provider", "VOE")
     if provider == "MangaFire":
         episodes = _tag_mangafire(episodes, data.get("mangafire_format"))
+
+    from ..auth import current_username
 
     queue_id = db.add_to_queue(
         title=data.get("title", "Unknown"),
@@ -63,7 +62,7 @@ def start_download():
         episodes=episodes,
         language=language,
         provider=provider,
-        username=_current_username(),
+        username=current_username(),
         custom_path_id=data.get("custom_path_id"),
     )
     worker.ensure_started()
@@ -71,7 +70,7 @@ def start_download():
 
 
 def _tag_mangafire(episodes, requested_format):
-    """MangaFire needs the output format stored per queued chapter."""
+    """MangaFire needs the output format stored per queued chapter or volume."""
     output = requested_format or mangafire_format()
     tagged = []
     for entry in episodes:
@@ -126,6 +125,7 @@ def list_queue():
         return jsonify(
             {"error": "limit must be positive and offset cannot be negative"}
         ), 400
+    limit = min(limit, db.QUEUE_PAGE_MAX)
 
     items, total = db.get_queue_page(
         status=status,
@@ -219,9 +219,13 @@ def captcha_click(queue_id):
     x, y = data.get("x"), data.get("y")
     if x is None or y is None:
         return jsonify({"error": "x and y are required"}), 400
+    try:
+        x, y = int(x), int(y)
+    except (TypeError, ValueError):
+        return jsonify({"error": "x and y must be whole numbers"}), 400
 
     session = _captcha_session(queue_id)
     if not session:
         return jsonify({"error": "No active captcha session"}), 404
-    session.enqueue_click(int(x), int(y))
+    session.enqueue_click(x, y)
     return jsonify({"ok": True})
