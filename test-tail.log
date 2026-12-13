@@ -1,0 +1,300 @@
+    cd /Users/runner/work/RedStream/RedStream/ios
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTestSupport.framework /Users/runner/work/RedStream/RedStream/ios/build/Build/Products/Debug-iphonesimulator/RedStreamUITests-Runner.app/Frameworks
+
+Copy /Users/runner/work/RedStream/RedStream/ios/build/Build/Products/Debug-iphonesimulator/RedStreamUITests-Runner.app/Frameworks/XCTestCore.framework /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTestCore.framework (in target 'RedStreamUITests' from project 'RedStream')
+    cd /Users/runner/work/RedStream/RedStream/ios
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTestCore.framework /Users/runner/work/RedStream/RedStream/ios/build/Build/Products/Debug-iphonesimulator/RedStreamUITests-Runner.app/Frameworks
+
+Copy /Users/runner/work/RedStream/RedStream/ios/build/Build/Products/Debug-iphonesimulator/RedStreamUITests-Runner.app/Frameworks/XCTest.framework /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/XCTest.framework (in target 'RedStreamUITests' from project 'RedStream')
+    cd /Users/runner/work/RedStream/RedStream/ios
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/XCTest.framework /Users/runner/work/RedStream/RedStream/ios/build/Build/Products/Debug-iphonesimulator/RedStreamUITests-Runner.app/Frameworks
+
+Copy /Users/runner/work/RedStream/RedStream/ios/build/Build/Products/Debug-iphonesimulator/RedStreamUITests-Runner.app/Frameworks/XCTAutomationSupport.framework /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTAutomationSupport.framework (in target 'RedStreamUITests' from project 'RedStream')
+    cd /Users/runner/work/RedStream/RedStream/ios
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/PrivateFrameworks/XCTAutomationSupport.framework /Users/runner/work/RedStream/RedStream/ios/build/Build/Products/Debug-iphonesimulator/RedStreamUITests-Runner.app/Frameworks
+
+Copy /Users/runner/work/RedStream/RedStream/ios/build/Build/Products/Debug-iphonesimulator/RedStreamUITests-Runner.app/Frameworks/Testing.framework /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/Testing.framework (in target 'RedStreamUITests' from project 'RedStream')
+    cd /Users/runner/work/RedStream/RedStream/ios
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/Testing.framework /Users/runner/work/RedStream/RedStream/ios/build/Build/Products/Debug-iphonesimulator/RedStreamUITests-Runner.app/Frameworks
+
+RegisterExecutionPolicyException /Users/runner/work/RedStream/RedStream/ios/build/Build/Products/Debug-iphonesimulator/RedStreamUITests-Runner.app/PlugIns/RedStreamUITests.xctest (in target 'RedStreamUITests' from project 'RedStream')
+    cd /Users/runner/work/RedStream/RedStream/ios
+    builtin-RegisterExecutionPolicyException /Users/runner/work/RedStream/RedStream/ios/build/Build/Products/Debug-iphonesimulator/RedStreamUITests-Runner.app/PlugIns/RedStreamUITests.xctest
+
+Touch /Users/runner/work/RedStream/RedStream/ios/build/Build/Products/Debug-iphonesimulator/RedStreamUITests-Runner.app/PlugIns/RedStreamUITests.xctest (in target 'RedStreamUITests' from project 'RedStream')
+    cd /Users/runner/work/RedStream/RedStream/ios
+    /usr/bin/touch -c /Users/runner/work/RedStream/RedStream/ios/build/Build/Products/Debug-iphonesimulator/RedStreamUITests-Runner.app/PlugIns/RedStreamUITests.xctest
+
+2026-12-13 21:11:54.168718+0000 RedStreamUITests-Runner[5716:22353] [Default] Running tests...
+2026-12-13 21:11:54.206442+0000 RedStreamUITests-Runner[5716:24004] [General] Failed to send CA Event for app launch measurements for ca_event_type: 0 event_name: com.apple.app_launch_measurement.FirstFramePresentationMetric
+2026-12-13 21:11:54.245121+0000 RedStreamUITests-Runner[5716:24001] [General] Failed to send CA Event for app launch measurements for ca_event_type: 1 event_name: com.apple.app_launch_measurement.ExtendedLaunchMetrics
+    t =      nans Interface orientation changed to Portrait
+Test Suite 'All tests' started at 2026-12-13 21:12:34.532.
+Test Suite 'RedStreamUITests.xctest' started at 2026-12-13 21:12:34.535.
+Test Suite 'ScreenshotTests' started at 2026-12-13 21:12:34.535.
+Test Case '-[RedStreamUITests.ScreenshotTests testWalkthrough]' started.
+    t =     0.00s Start Test at 2026-12-13 21:12:34.538
+    t =     1.09s Set Up
+    t =     1.14s Open de.redstream.app
+    t =     1.14s     Launch de.redstream.app
+    t =    41.16s         Setting up automation session
+    t =    43.07s         Wait for de.redstream.app to idle
+    t =    45.38s Waiting 30.0s for "serverAddress" TextField to exist
+    t =    46.44s     Checking `Expect predicate `existsNoRetry == 1` for object "serverAddress" TextField`
+    t =    46.44s         Checking existence of `"serverAddress" TextField`
+    t =    47.90s Added attachment named '01_einrichtung'
+    t =    47.91s Tap "serverAddress" TextField
+    t =    47.91s     Wait for de.redstream.app to idle
+    t =    47.91s     Find the "serverAddress" TextField
+    t =    48.26s     Check for interrupting elements affecting "serverAddress" TextField
+    t =    48.56s     Synthesize event
+    t =    49.10s     Wait for de.redstream.app to idle
+    t =    51.07s Type 'http://127.0.0.1:8...' into "serverAddress" TextField
+    t =    51.07s     Wait for de.redstream.app to idle
+    t =    54.38s     Find the "serverAddress" TextField
+    t =    55.67s     Check for interrupting elements affecting "serverAddress" TextField
+    t =    57.11s     Synthesize event
+    t =    57.86s     Wait for de.redstream.app to idle
+    t =    58.22s Waiting 30.0s for Any (First Match) to exist
+    t =    59.29s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    59.29s         Checking existence of `Any (First Match)`
+    t =    61.11s         Capturing element debug description
+    t =    61.22s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    61.23s         Checking existence of `Any (First Match)`
+    t =    63.42s         Capturing element debug description
+    t =    64.25s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    64.25s         Checking existence of `Any (First Match)`
+    t =    67.22s Added attachment named '02_freigabe_code'
+    t =    67.22s Waiting 90.0s for Any (First Match) to exist
+    t =    68.27s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    68.27s         Checking existence of `Any (First Match)`
+    t =    69.85s         Capturing element debug description
+    t =    70.31s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    70.31s         Checking existence of `Any (First Match)`
+    t =    70.78s         Capturing element debug description
+    t =    71.29s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    71.30s         Checking existence of `Any (First Match)`
+    t =    72.20s         Capturing element debug description
+    t =    72.29s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    72.29s         Checking existence of `Any (First Match)`
+    t =    73.34s         Capturing element debug description
+    t =    74.30s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    74.30s         Checking existence of `Any (First Match)`
+    t =    75.33s         Capturing element debug description
+    t =    76.30s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    76.30s         Checking existence of `Any (First Match)`
+    t =    76.73s         Capturing element debug description
+    t =    77.24s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    77.24s         Checking existence of `Any (First Match)`
+    t =    77.48s         Capturing element debug description
+    t =    78.30s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    78.30s         Checking existence of `Any (First Match)`
+    t =    79.03s         Capturing element debug description
+    t =    79.24s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    79.24s         Checking existence of `Any (First Match)`
+    t =    79.98s         Capturing element debug description
+    t =    80.29s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    80.29s         Checking existence of `Any (First Match)`
+    t =    81.58s         Capturing element debug description
+    t =    82.30s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    82.30s         Checking existence of `Any (First Match)`
+    t =    82.54s         Capturing element debug description
+    t =    83.29s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    83.29s         Checking existence of `Any (First Match)`
+    t =    83.48s         Capturing element debug description
+    t =    84.31s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    84.31s         Checking existence of `Any (First Match)`
+    t =    84.43s         Capturing element debug description
+    t =    85.26s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    85.26s         Checking existence of `Any (First Match)`
+    t =    85.31s         Capturing element debug description
+    t =    86.24s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    86.24s         Checking existence of `Any (First Match)`
+    t =    86.34s         Capturing element debug description
+    t =    87.27s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    87.28s         Checking existence of `Any (First Match)`
+    t =    87.40s         Capturing element debug description
+    t =    88.23s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    88.23s         Checking existence of `Any (First Match)`
+    t =    88.29s         Capturing element debug description
+    t =    89.22s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    89.23s         Checking existence of `Any (First Match)`
+    t =    89.27s         Capturing element debug description
+    t =    90.30s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    90.30s         Checking existence of `Any (First Match)`
+    t =    90.34s         Capturing element debug description
+    t =    91.29s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    91.29s         Checking existence of `Any (First Match)`
+    t =    92.55s Added attachment named '03_profilauswahl'
+    t =    92.55s Tap Button (First Match)
+    t =    92.55s     Wait for de.redstream.app to idle
+    t =    92.56s     Find the Button (First Match)
+    t =    92.67s     Check for interrupting elements affecting "S, Standard" Button
+    t =    92.80s     Synthesize event
+    t =    93.20s     Wait for de.redstream.app to idle
+    t =    93.62s Waiting 30.0s for Any (First Match) to exist
+    t =    94.67s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =    94.67s         Checking existence of `Any (First Match)`
+    t =    99.05s Added attachment named '04_start'
+    t =    99.06s Swipe up Target Application 'de.redstream.app'
+    t =    99.06s     Wait for de.redstream.app to idle
+    t =    99.06s     Find the Target Application 'de.redstream.app'
+    t =    99.15s     Check for interrupting elements affecting "RedStream" Application
+    t =    99.22s     Synthesize event
+    t =    99.67s     Wait for de.redstream.app to idle
+    t =   103.94s Added attachment named '05_start_leisten'
+    t =   103.94s Swipe down Target Application 'de.redstream.app'
+    t =   103.94s     Wait for de.redstream.app to idle
+    t =   103.95s     Find the Target Application 'de.redstream.app'
+    t =   104.15s     Check for interrupting elements affecting "RedStream" Application
+    t =   104.27s     Synthesize event
+    t =   104.72s     Wait for de.redstream.app to idle
+    t =   107.82s Waiting 15.0s for Button (First Match) to exist
+    t =   108.87s     Checking `Expect predicate `existsNoRetry == 1` for object Button (First Match)`
+    t =   108.87s         Checking existence of `Button (First Match)`
+    t =   110.82s Tap Button (First Match)
+    t =   110.82s     Wait for de.redstream.app to idle
+    t =   110.85s     Find the Button (First Match)
+    t =   112.04s     Check for interrupting elements affecting "D, Dandadan" Button
+    t =   112.12s     Synthesize event
+    t =   112.48s     Wait for de.redstream.app to idle
+    t =   112.59s Waiting 30.0s for Any (First Match) to exist
+    t =   113.64s     Checking `Expect predicate `existsNoRetry == 1` for object Any (First Match)`
+    t =   113.64s         Checking existence of `Any (First Match)`
+    t =   117.00s Added attachment named '06_detail'
+    t =   117.00s Swipe up Target Application 'de.redstream.app'
+    t =   117.00s     Wait for de.redstream.app to idle
+    t =   117.01s     Find the Target Application 'de.redstream.app'
+    t =   117.07s     Check for interrupting elements affecting "RedStream" Application
+    t =   117.18s     Synthesize event
+    t =   117.62s     Wait for de.redstream.app to idle
+    t =   120.33s Added attachment named '07_detail_folgen'
+    t =   120.34s Waiting 10.0s for Button (First Match) to exist
+    t =   121.37s     Checking `Expect predicate `existsNoRetry == 1` for object Button (First Match)`
+    t =   121.37s         Checking existence of `Button (First Match)`
+    t =   121.59s Tap Button (First Match)
+    t =   121.59s     Wait for de.redstream.app to idle
+    t =   121.59s     Find the Button (First Match)
+    t =   121.82s     Check for interrupting elements affecting "4, Folge 4, Deutsch · Untertitel DE · Untertitel EN" Button
+    t =   121.89s     Synthesize event
+    t =   122.23s     Wait for de.redstream.app to idle
+    t =   134.32s Interface orientation changed to Landscape Right
+    t =   134.46s Added attachment named '08_player'
+    t =   134.46s Tap Target Application 'de.redstream.app'[0.50, 0.30]
+    t =   134.46s     Wait for de.redstream.app to idle
+    t =   134.47s     Find the Target Application 'de.redstream.app'
+    t =   134.66s     Check for interrupting elements affecting "RedStream" Application
+    t =   134.86s     Synthesize event
+    t =   134.87s         Find the Target Application 'de.redstream.app'
+    t =   135.17s         Find the Target Application 'de.redstream.app'
+    t =   135.34s         Find the Target Application 'de.redstream.app'
+    t =   135.74s     Wait for de.redstream.app to idle
+    t =   136.89s Added attachment named '09_player_steuerung'
+    t =   136.90s Checking existence of `"Zurück" Button`
+    t =   137.33s Tap "Zurück" Button
+    t =   137.33s     Wait for de.redstream.app to idle
+    t =   137.34s     Find the "Zurück" Button
+    t =   137.57s     Check for interrupting elements affecting "chevron.backward" Button
+    t =   137.71s     Synthesize event
+    t =   138.06s     Wait for de.redstream.app to idle
+    t =   141.44s Waiting 10.0s for "Entdecken" Button to exist
+    t =   141.44s     Interface orientation changed to Portrait
+    t =   142.47s     Checking `Expect predicate `existsNoRetry == 1` for object "Entdecken" Button`
+    t =   142.47s         Checking existence of `"Entdecken" Button`
+    t =   142.57s Tap "Entdecken" Button
+    t =   142.57s     Wait for de.redstream.app to idle
+    t =   142.58s     Find the "Entdecken" Button
+    t =   142.69s     Check for interrupting elements affecting "safari.fill" Button
+    t =   142.83s     Synthesize event
+    t =   143.15s     Wait for de.redstream.app to idle
+    t =   147.82s Added attachment named '10_entdecken'
+    t =   147.82s Waiting 10.0s for "Suche" Button to exist
+    t =   148.83s     Checking `Expect predicate `existsNoRetry == 1` for object "Suche" Button`
+    t =   148.83s         Checking existence of `"Suche" Button`
+    t =   148.93s Tap "Suche" Button
+    t =   148.93s     Wait for de.redstream.app to idle
+    t =   148.93s     Find the "Suche" Button
+    t =   148.97s     Check for interrupting elements affecting "magnifyingglass" Button
+    t =   149.03s     Synthesize event
+    t =   149.35s     Wait for de.redstream.app to idle
+    t =   149.89s Waiting 10.0s for "searchField" TextField to exist
+    t =   150.94s     Checking `Expect predicate `existsNoRetry == 1` for object "searchField" TextField`
+    t =   150.94s         Checking existence of `"searchField" TextField`
+    t =   150.99s Tap "searchField" TextField
+    t =   150.99s     Wait for de.redstream.app to idle
+    t =   150.99s     Find the "searchField" TextField
+    t =   151.01s     Check for interrupting elements affecting "searchField" TextField
+    t =   151.06s     Synthesize event
+    t =   151.37s     Wait for de.redstream.app to idle
+    t =   151.83s Type 'o
+' into "searchField" TextField
+    t =   151.83s     Wait for de.redstream.app to idle
+    t =   152.27s     Find the "searchField" TextField
+    t =   153.39s     Check for interrupting elements affecting "searchField" TextField
+    t =   153.66s     Synthesize event
+    t =   154.02s     Wait for de.redstream.app to idle
+    t =   158.63s Added attachment named '11_suche'
+    t =   158.63s Waiting 10.0s for "Meine Liste" Button to exist
+    t =   159.68s     Checking `Expect predicate `existsNoRetry == 1` for object "Meine Liste" Button`
+    t =   159.68s         Checking existence of `"Meine Liste" Button`
+    t =   159.74s Tap "Meine Liste" Button
+    t =   159.74s     Wait for de.redstream.app to idle
+    t =   159.75s     Find the "Meine Liste" Button
+    t =   159.82s     Check for interrupting elements affecting "bookmark.fill" Button
+    t =   159.90s     Synthesize event
+    t =   160.25s     Wait for de.redstream.app to idle
+    t =   164.95s Added attachment named '12_meine_liste'
+    t =   164.95s Waiting 10.0s for "Start" Button to exist
+    t =   165.97s     Checking `Expect predicate `existsNoRetry == 1` for object "Start" Button`
+    t =   165.97s         Checking existence of `"Start" Button`
+    t =   166.03s Tap "Start" Button
+    t =   166.03s     Wait for de.redstream.app to idle
+    t =   166.04s     Find the "Start" Button
+    t =   166.11s     Check for interrupting elements affecting "house.fill" Button
+    t =   166.17s     Synthesize event
+    t =   166.62s     Wait for de.redstream.app to idle
+    t =   168.18s Waiting 10.0s for "Auf TV abspielen" Button to exist
+    t =   169.22s     Checking `Expect predicate `existsNoRetry == 1` for object "Auf TV abspielen" Button`
+    t =   169.22s         Checking existence of `"Auf TV abspielen" Button`
+    t =   169.31s Tap "Auf TV abspielen" Button
+    t =   169.31s     Wait for de.redstream.app to idle
+    t =   169.32s     Find the "Auf TV abspielen" Button
+    t =   169.37s     Check for interrupting elements affecting "tv" Button
+    t =   169.43s     Synthesize event
+    t =   169.72s     Wait for de.redstream.app to idle
+    t =   169.84s Waiting 20.0s for Button (First Match) to exist
+    t =   170.89s     Checking `Expect predicate `existsNoRetry == 1` for object Button (First Match)`
+    t =   170.89s         Checking existence of `Button (First Match)`
+    t =   172.26s Added attachment named '13_tv_auswahl'
+    t =   172.26s Tap Button (First Match)
+    t =   172.26s     Wait for de.redstream.app to idle
+    t =   172.26s     Find the Button (First Match)
+    t =   172.42s     Check for interrupting elements affecting "TV Wohnzimmer  · dein Profil, Profil Standard · Spielt: Frieren · S01E03" Button
+    t =   172.49s     Synthesize event
+    t =   172.80s     Wait for de.redstream.app to idle
+    t =   177.02s Added attachment named '14_fernbedienung'
+    t =   177.02s Waiting 10.0s for "Mehr" Button to exist
+    t =   178.06s     Checking `Expect predicate `existsNoRetry == 1` for object "Mehr" Button`
+    t =   178.06s         Checking existence of `"Mehr" Button`
+    t =   178.28s Tap "Mehr" Button
+    t =   178.28s     Wait for de.redstream.app to idle
+    t =   178.28s     Find the "Mehr" Button
+    t =   178.35s     Check for interrupting elements affecting "person.fill" Button
+    t =   178.47s     Synthesize event
+    t =   178.78s     Wait for de.redstream.app to idle
+    t =   181.53s Added attachment named '15_mehr'
+    t =   181.53s Tear Down
+Test Case '-[RedStreamUITests.ScreenshotTests testWalkthrough]' passed (181.827 seconds).
+Test Suite 'ScreenshotTests' passed at 2026-12-13 21:15:36.364.
+	 Executed 1 test, with 0 failures (0 unexpected) in 181.827 (181.828) seconds
+Test Suite 'RedStreamUITests.xctest' passed at 2026-12-13 21:15:36.365.
+	 Executed 1 test, with 0 failures (0 unexpected) in 181.827 (181.830) seconds
+Test Suite 'All tests' passed at 2026-12-13 21:15:36.365.
+	 Executed 1 test, with 0 failures (0 unexpected) in 181.827 (181.834) seconds
+
+Test session results, code coverage, and logs:
+	/Users/runner/work/RedStream/RedStream/ios/build/Logs/Test/Test-RedStream-2026.12.13_21-09-29-+0000.xcresult
+
+** TEST SUCCEEDED **
+
+Testing started
