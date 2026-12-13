@@ -22,6 +22,30 @@ _active_sessions = {}
 _active_sessions_lock = threading.Lock()
 _captcha_lock = threading.Lock()
 _captcha_state_lock = threading.Lock()
+# At most one Chromium at a time, whichever code path opens it: a headed
+# Chromium with a hoster's player loaded easily takes 0.5-1 GB, and two of
+# them next to FFmpeg blew the container's 2 GiB limit (OOM crash loop).
+_browser_slot = threading.RLock()
+
+# Flags that keep the one Chromium small. None of them changes what the page
+# sees (UA, WebGL, screen) - they cut processes and media decoding:
+# - no site-per-process: the hoster's player iframes share one renderer
+#   instead of getting one process each;
+# - no autoplay + muted: the player is only needed for its URL, not to
+#   decode and buffer video;
+# - capped V8 heap and no background services.
+# ANIWORLD_CHROMIUM_LOW_MEMORY=0 turns them off for debugging.
+_LOW_MEMORY_ARGS = [
+    "--disable-site-isolation-trials",
+    "--disable-features=IsolateOrigins,site-per-process,MediaRouter,Translate,OptimizationHints",
+    "--renderer-process-limit=2",
+    "--autoplay-policy=user-gesture-required",
+    "--mute-audio",
+    "--js-flags=--max-old-space-size=384",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-renderer-backgrounding",
+]
 _captcha_state = None
 _on_captcha_start = None
 _on_captcha_end = None
@@ -334,6 +358,8 @@ def _launch_browser_context(runtime, offscreen=False, *, profile=None):
         )
     ensure_chromium_system_dependencies(executable)
     args = ["--disable-dev-shm-usage"]
+    if os.getenv("ANIWORLD_CHROMIUM_LOW_MEMORY", "1").strip() != "0":
+        args.extend(_LOW_MEMORY_ARGS)
     if _browser_offscreen(offscreen):
         args.append("--window-position=-32000,-32000")
     if profile is not None:
@@ -409,7 +435,7 @@ def _browser(url, offscreen=True, *, profile=None):
 
     ensure_patchright_chromium()
     _ensure_xvfb()
-    with sync_playwright() as runtime:
+    with _browser_slot, sync_playwright() as runtime:
         handle = _launch_browser_context(runtime, offscreen=offscreen, profile=profile)
         try:
             if profile is None:
