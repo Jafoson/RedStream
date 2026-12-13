@@ -866,6 +866,42 @@ def reset_stale_running():
         conn.close()
 
 
+def requeue_running_for_shutdown():
+    """Put every running item back in the queue on a clean shutdown.
+
+    Unlike reset_stale_running() at the next start, this is a deliberate stop
+    (deploy, Ctrl+C), not a crash, so it does not count towards
+    MAX_CRASH_RESETS — it even clears an earlier count. Returns the
+    ``(id, title)`` of every item it requeued.
+    """
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT id, title FROM download_queue WHERE status = 'running'"
+        ).fetchall()
+        conn.execute(
+            "UPDATE download_queue SET status = 'queued', crash_resets = 0, "
+            "cancel_requested = 0, force_cancel = 0 WHERE status = 'running'"
+        )
+        conn.commit()
+        return [(r["id"], r["title"]) for r in rows]
+    finally:
+        conn.close()
+
+
+def clear_crash_resets(queue_id):
+    """An item that finished an episode after a restart isn't what crashed it."""
+    conn = get_db()
+    try:
+        conn.execute(
+            "UPDATE download_queue SET crash_resets = 0 WHERE id = ? AND crash_resets > 0",
+            (queue_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def update_queue_progress(queue_id, current_episode, current_url):
     conn = get_db()
     try:

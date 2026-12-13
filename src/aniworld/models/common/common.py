@@ -626,6 +626,18 @@ def get_ffmpeg_progress(queue_id=None):
         }
 
 
+def kill_all_active_ffmpeg():
+    """Kill every running FFmpeg process (used on server shutdown)."""
+    with _active_ffmpeg_procs_lock:
+        procs = list(_active_ffmpeg_procs.values())
+    for proc in procs:
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+
 def kill_active_ffmpeg(thread_id: int | None = None):
     """Kill the FFmpeg process for *thread_id* (default: calling thread)."""
     tid = thread_id if thread_id is not None else _threading.current_thread().ident
