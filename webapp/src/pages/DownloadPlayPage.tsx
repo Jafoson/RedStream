@@ -154,8 +154,13 @@ export function DownloadPlayPage() {
       }
     }
 
+    // Leaving the page gives up a direct-stream resolve still waiting on the
+    // server (e.g. for a browser verification) — see api/live.ts.
+    const liveAbort = new AbortController()
+
     function stop() {
       stoppedRef.current = true
+      liveAbort.abort()
       if (queuePoll) clearInterval(queuePoll)
       if (libraryPoll) clearInterval(libraryPoll)
     }
@@ -211,7 +216,7 @@ export function DownloadPlayPage() {
             episodeUrl: s!.episodeUrl,
             language: resolvedRef.current.language,
             provider: s!.provider,
-          })
+          }, { signal: liveAbort.signal })
           if (stoppedRef.current) return
           goToPlayer('', live.url, live.kind)
           return

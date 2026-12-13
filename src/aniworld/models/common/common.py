@@ -707,6 +707,11 @@ def _download_queue_id():
     return getattr(_local, "queue_id", None)
 
 
+# Ids of direct-streaming resolve jobs (web/live_stream.py) whose viewer gave
+# up; they stand in for a queue id in the browser verification loop.
+LIVE_CANCELLED: set = set()
+
+
 def _force_cancel_requested(queue_id=None):
     """Whether the web queue force-cancelled this download."""
     try:
@@ -714,6 +719,8 @@ def _force_cancel_requested(queue_id=None):
             queue_id = _download_queue_id()
         if queue_id is None:
             return False
+        if queue_id in LIVE_CANCELLED:
+            return True
 
         from ...web.db import is_queue_force_cancelled
 

@@ -13,6 +13,7 @@ import { ToastProvider } from './tv/ToastContext'
 import { PlayerPage } from './pages/PlayerPage'
 import { AdminPage } from './pages/AdminPage'
 import { CastReceiver } from './cast/CastReceiver'
+import { CaptchaOverlay } from './components/common/CaptchaOverlay'
 import { MobileApp } from './mobile/MobileApp'
 import { useMobileView } from './mobile/view'
 // Deliberately a plain eager import, not React.lazy() — hls.js's ~700kB is
@@ -43,6 +44,7 @@ function AppBody() {
     return (
       <>
         <CastReceiver />
+        <CaptchaOverlay />
         <MobileApp />
       </>
     )
@@ -51,6 +53,7 @@ function AppBody() {
   return (
     <>
       <CastReceiver />
+      <CaptchaOverlay />
       <Routes>
       <Route path="/" element={<Shell />} />
       <Route path="/watch" element={<PlayerPage />} />

@@ -209,39 +209,158 @@ def _probe_kind(url, headers):
 # ── Routes ───────────────────────────────────────────────────────────────────
 
 
-@live_bp.route("/resolve", methods=["POST"])
-def resolve():
-    """Body: {episode_url, language?, provider?} → {url, kind, provider}."""
+def _resolve_stream(data):
+    """Resolve *data* ({episode_url, language?, provider?}) to the relay payload.
+
+    Raises ValueError for a bad request, anything else when no provider
+    yields a stream.
+    """
     from ..models.common.common import resolve_live_stream
     from ..providers import resolve_provider
 
-    data = request.get_json(silent=True) or {}
     episode_url = (data.get("episode_url") or "").strip()
     if not episode_url:
-        return jsonify({"error": "episode_url is required"}), 400
-    try:
-        prov = resolve_provider(episode_url)
-        kwargs = {"url": episode_url}
-        if data.get("language"):
-            kwargs["selected_language"] = data["language"]
-        if data.get("provider"):
-            kwargs["selected_provider"] = data["provider"]
-        episode = prov.episode_cls(**kwargs)
-        stream = resolve_live_stream(episode)
-    except Exception as exc:
-        logger.warning("Direct streaming unavailable for %s: %s", episode_url, exc)
-        return jsonify({"error": f"Direct streaming unavailable: {exc}"}), 502
+        raise ValueError("episode_url is required")
+    prov = resolve_provider(episode_url)
+    kwargs = {"url": episode_url}
+    if data.get("language"):
+        kwargs["selected_language"] = data["language"]
+    if data.get("provider"):
+        kwargs["selected_provider"] = data["provider"]
+    episode = prov.episode_cls(**kwargs)
+    stream = resolve_live_stream(episode)
 
     kind = _probe_kind(stream["url"], stream["headers"])
     sid = create_session(stream["url"], stream["headers"], stream["provider"])
     endpoint = "playlist" if kind == "hls" else "media"
-    return jsonify(
-        {
-            "url": _proxy_url(sid, endpoint, stream["url"]),
-            "kind": kind,
-            "provider": stream["provider"],
-        }
-    )
+    return {
+        "url": _proxy_url(sid, endpoint, stream["url"]),
+        "kind": kind,
+        "provider": stream["provider"],
+    }
+
+
+# ── Resolve jobs ─────────────────────────────────────────────────────────────
+#
+# Some sites (S.to from a datacenter IP) only show the player after a
+# verification in a real browser that a person has to complete. A download
+# handles that through the queue's CAPTCHA viewer (/api/captcha/<queue_id>/…,
+# a live screenshot plus forwarded clicks); a live resolve does the same by
+# running in a background job whose id stands in for the queue id. The id
+# range starts far above any queue id so the two never collide.
+
+LIVE_JOB_ID_BASE = 1_000_000_000
+_JOB_KEEP_SECONDS = 15 * 60
+_jobs: dict = {}
+_jobs_lock = threading.Lock()
+_job_counter = [0]
+
+
+def _prune_jobs(now):
+    for job_id in [
+        j for j, job in _jobs.items()
+        if job["status"] != "resolving" and now - job["finished_at"] > _JOB_KEEP_SECONDS
+    ]:
+        _jobs.pop(job_id, None)
+
+
+def _run_job(job_id, data):
+    from ..models.common.common import LIVE_CANCELLED
+    from ..playwright import captcha as _captcha_mod
+
+    _captcha_mod._local.queue_id = job_id
+    try:
+        result = _resolve_stream(data)
+        update = {"status": "done", **result}
+    except Exception as exc:
+        logger.warning(
+            "Direct streaming unavailable for %s: %s", data.get("episode_url"), exc
+        )
+        update = {"status": "failed", "error": f"Direct streaming unavailable: {exc}"}
+    finally:
+        _captcha_mod._local.queue_id = None
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        if job is not None:
+            if job_id in LIVE_CANCELLED:
+                update = {"status": "cancelled"}
+            job.update(update, finished_at=time.time())
+    LIVE_CANCELLED.discard(job_id)
+
+
+def _captcha_active(job_id):
+    from ..playwright.captcha import _active_sessions, _active_sessions_lock
+
+    with _active_sessions_lock:
+        session = _active_sessions.get(job_id)
+    return bool(session and not session.done)
+
+
+# ── Routes ───────────────────────────────────────────────────────────────────
+
+
+@live_bp.route("/resolve", methods=["POST"])
+def resolve():
+    """Body: {episode_url, language?, provider?, async?} → {url, kind, provider}.
+
+    With ``"async": true`` it answers ``202 {"job": id}`` at once and the
+    client polls ``GET /api/live/jobs/<id>`` — needed whenever the site may
+    ask for a browser verification the viewer has to complete.
+    """
+    data = request.get_json(silent=True) or {}
+    if not (data.get("episode_url") or "").strip():
+        return jsonify({"error": "episode_url is required"}), 400
+
+    if data.get("async"):
+        now = time.time()
+        with _jobs_lock:
+            _prune_jobs(now)
+            _job_counter[0] += 1
+            job_id = LIVE_JOB_ID_BASE + _job_counter[0]
+            _jobs[job_id] = {"status": "resolving", "started_at": now, "finished_at": 0}
+        threading.Thread(
+            target=_run_job, args=(job_id, data), name=f"live-resolve-{job_id}", daemon=True
+        ).start()
+        return jsonify({"job": job_id}), 202
+
+    try:
+        return jsonify(_resolve_stream(data))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.warning("Direct streaming unavailable for %s: %s", data.get("episode_url"), exc)
+        return jsonify({"error": f"Direct streaming unavailable: {exc}"}), 502
+
+
+@live_bp.route("/jobs/<int:job_id>", methods=["GET"])
+def job_status(job_id):
+    """{status: resolving|done|failed|cancelled, captcha, url?, kind?, provider?, error?}.
+
+    ``captcha`` is true while a verification is waiting for the viewer: show
+    /api/captcha/<job_id>/screenshot and forward clicks to /api/captcha/<job_id>/click.
+    """
+    with _jobs_lock:
+        job = dict(_jobs.get(job_id) or {})
+    if not job:
+        return jsonify({"error": "Unknown job"}), 404
+    job.pop("started_at", None)
+    job.pop("finished_at", None)
+    job["captcha"] = job["status"] == "resolving" and _captcha_active(job_id)
+    return jsonify(job)
+
+
+@live_bp.route("/jobs/<int:job_id>", methods=["DELETE"])
+def job_cancel(job_id):
+    """Give up on a resolve (viewer left): stops a waiting browser verification."""
+    from ..models.common.common import LIVE_CANCELLED
+
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        if job is None:
+            return jsonify({"error": "Unknown job"}), 404
+        if job["status"] == "resolving":
+            LIVE_CANCELLED.add(job_id)
+    return jsonify({"ok": True})
 
 
 def _upstream_target(sid):

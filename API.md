@@ -719,6 +719,18 @@ fallback order as a download. Returns
 or `502` when no provider yields a stream (clients then fall back to
 `POST /api/download`).
 
+### Resolve as a job (browser verification)
+```
+POST   /api/live/resolve        {"episode_url", ..., "async": true}  → 202 { "job": id }
+GET    /api/live/jobs/<id>      → { status: resolving|done|failed|cancelled, captcha, url?, kind?, provider?, error? }
+DELETE /api/live/jobs/<id>      → give up (stops a waiting verification)
+```
+Some sites (S.to from a datacenter IP) only open the player after a
+verification in a real browser that the viewer completes. While `captcha` is
+true, show `GET /api/captcha/<id>/screenshot` and forward clicks/taps with
+`POST /api/captcha/<id>/click {x, y}` (screenshot pixels) — the same viewer
+the download queue uses. The web app does this in `CaptchaOverlay`.
+
 ### Relay
 ```
 GET /api/live/<sid>/playlist?u=<b64url>   # HLS playlist, every URI rewritten to this proxy
