@@ -1,6 +1,11 @@
 name: Build & Push Docker Image
 
 on:
+  push:
+    branches: [models]
+    paths-ignore:
+      - '**.md'
+      - 'tests/**'
   release:
     types: [published]
   workflow_dispatch:
@@ -54,6 +59,8 @@ jobs:
           tags: |
             # Branch push → :models  (e.g. ghcr.io/jafoson/aniworld-downloader:models)
             type=ref,event=branch
+            # Every build also gets an immutable :sha-<short> tag
+            type=sha
             # Release    → :v4.4.1 + :latest
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -66,7 +73,7 @@ jobs:
         with:
           context: .
           pull: true
-          push: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.push == true) }}
+          push: ${{ github.event_name == 'push' || github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.push == true) }}
           platforms: linux/amd64,linux/arm64 # <--- Hinzugefügt für Multi-Arch Support
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -74,7 +81,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Sign the published Docker image
-        if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.push == true) }}
+        if: ${{ github.event_name == 'push' || github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.push == true) }}
         env:
           # https://docs.github.com/en/actions/security-guides/security-hardening-for-github-actions#using-an-intermediate-environment-variable
           IMAGE_TAG: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
@@ -82,3 +89,13 @@ jobs:
         # This step uses the identity token to provision an ephemeral certificate
         # against the sigstore community Fulcio instance.
         run: cosign sign --yes "${IMAGE_TAG%:*}@${DIGEST}"
+
+      - name: Summary (image ref for homelab)
+        if: ${{ github.event_name == 'push' || github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.push == true) }}
+        env:
+          IMAGE_TAG: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
+          DIGEST: ${{ steps.build-and-push.outputs.digest }}
+        run: |
+          echo "### Image" >> "$GITHUB_STEP_SUMMARY"
+          echo "For homelab \`workloads/server2/redstream/redstream.yaml\`:" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`image: ${IMAGE_TAG%:*}@${DIGEST}\`" >> "$GITHUB_STEP_SUMMARY"
