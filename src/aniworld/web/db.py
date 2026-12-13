@@ -44,8 +44,15 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 
 def get_db():
     ANIWORLD_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(DB_PATH))
+    # A writer (download progress, watch progress, cast heartbeats) used to
+    # block every reader in the default rollback-journal mode, and a busy
+    # moment surfaced as "database is locked" after sqlite3's 5 s default.
+    # WAL (set once in init_db) lets reads run alongside the one writer;
+    # synchronous=NORMAL is the safe pairing for WAL and saves an fsync per
+    # commit; the longer busy timeout rides out the rare writer-vs-writer wait.
+    conn = sqlite3.connect(str(DB_PATH), timeout=30)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA synchronous=NORMAL")
     return conn
 
 
@@ -69,6 +76,10 @@ def _migrate_db(conn):
 def init_db():
     conn = get_db()
     try:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError as exc:
+            logger.warning("Could not switch the database to WAL mode: %s", exc)
         conn.execute(_CREATE_TABLE)
         conn.execute(_CREATE_SSO_INDEX)
         conn.execute(_CREATE_API_TOKENS_TABLE)

@@ -754,6 +754,23 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
                         {"error": "Content-Type must be application/json"}
                     ), 415
 
+    @app.route("/healthz")
+    def healthz():
+        """Liveness probe for Kubernetes: answers only if a request thread is
+        free and the database responds — so a server whose thread pool is
+        exhausted or whose DB is wedged fails it and gets restarted."""
+        from .db import get_db as _get_db
+
+        try:
+            conn = _get_db()
+            try:
+                conn.execute("SELECT 1").fetchone()
+            finally:
+                conn.close()
+        except Exception as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 503
+        return jsonify({"ok": True})
+
     @app.route("/api/auth/check")
     def api_auth_check():
         if not auth_enabled:
@@ -803,7 +820,15 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
             target = _webapp_dist_dir / asset_path if asset_path else None
             if not asset_path or not target.is_file():
                 asset_path = "index.html"
-            return send_from_directory(str(_webapp_dist_dir), asset_path)
+            resp = send_from_directory(str(_webapp_dist_dir), asset_path)
+            # Vite puts a content hash in every file name under assets/, so
+            # those never change; the shell must always be revalidated so a
+            # new deploy is picked up on the next load.
+            if asset_path.startswith("assets/"):
+                resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            elif asset_path == "index.html":
+                resp.headers["Cache-Control"] = "no-cache"
+            return resp
 
     @app.route("/api/search", methods=["POST"])
     def api_search():
@@ -2764,6 +2789,7 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
         # (admin_required for settings endpoints)
         _exempt = {
             "static",
+            "healthz",               # public: Kubernetes liveness probe
             "auth.oidc_login",
             "auth.oidc_callback",
             "api_auth_check",        # public: lets clients detect auth status before login
@@ -2932,7 +2958,15 @@ def start_web_ui(
         # that serializes behind whatever's already in flight, which is a
         # real, user-visible source of the web UI feeling much slower than
         # the native app (which has no such shared bottleneck per client).
-        serve(app, host=host, port=port, threads=16, **_proxy_options())
+        # 16 threads were not enough once direct streaming relays every
+        # segment through here (each one holds a thread while it streams) and
+        # the captcha viewer polls screenshots; threads are cheap (blocked on
+        # I/O almost all the time). ANIWORLD_WEB_THREADS overrides it.
+        try:
+            threads = max(4, int(os.getenv("ANIWORLD_WEB_THREADS", "48")))
+        except ValueError:
+            threads = 48
+        serve(app, host=host, port=port, threads=threads, **_proxy_options())
 
 
 def _install_shutdown_handlers():

@@ -221,6 +221,10 @@ def _resolve_stream(data):
     episode_url = (data.get("episode_url") or "").strip()
     if not episode_url:
         raise ValueError("episode_url is required")
+    cache_key = (episode_url, data.get("language") or "", data.get("provider") or "")
+    cached = _cached_resolve(cache_key)
+    if cached is not None:
+        return cached
     prov = resolve_provider(episode_url)
     kwargs = {"url": episode_url}
     if data.get("language"):
@@ -233,11 +237,47 @@ def _resolve_stream(data):
     kind = _probe_kind(stream["url"], stream["headers"])
     sid = create_session(stream["url"], stream["headers"], stream["provider"])
     endpoint = "playlist" if kind == "hls" else "media"
-    return {
+    result = {
         "url": _proxy_url(sid, endpoint, stream["url"]),
         "kind": kind,
         "provider": stream["provider"],
     }
+    with _resolve_cache_lock:
+        _resolve_cache[cache_key] = (time.time(), sid, result)
+    return result
+
+
+# Reopening an episode (back + play again, a language switch back, a TV taking
+# over from the phone) reuses the relay session resolved a moment ago instead
+# of resolving again — that skips seconds of scraping and, for S.to, another
+# browser verification. Hoster URLs are signed for hours; 30 min is well
+# inside that, and a cached entry is only used while its session still lives.
+_RESOLVE_CACHE_SECONDS = 30 * 60
+_resolve_cache: dict = {}
+_resolve_cache_lock = threading.Lock()
+
+
+def _forget_cached(sid):
+    """The hoster stopped serving this session: resolve afresh next time."""
+    with _resolve_cache_lock:
+        for k in [k for k, (_, s, _) in _resolve_cache.items() if s == sid]:
+            _resolve_cache.pop(k, None)
+
+
+def _cached_resolve(key):
+    now = time.time()
+    with _resolve_cache_lock:
+        for k in [k for k, (t, _, _) in _resolve_cache.items() if now - t > _RESOLVE_CACHE_SECONDS]:
+            _resolve_cache.pop(k, None)
+        entry = _resolve_cache.get(key)
+    if entry is None:
+        return None
+    _, sid, result = entry
+    if _get_session(sid) is None:
+        with _resolve_cache_lock:
+            _resolve_cache.pop(key, None)
+        return None
+    return result
 
 
 # ── Resolve jobs ─────────────────────────────────────────────────────────────
@@ -386,6 +426,7 @@ def playlist(sid):
     except Exception as exc:
         return jsonify({"error": f"Upstream unreachable: {exc}"}), 502
     if resp.status_code >= 400:
+        _forget_cached(sid)
         return jsonify({"error": f"Upstream returned {resp.status_code}"}), 502
     final_url = str(resp.url or url)
     _allow_host(sess, final_url)
