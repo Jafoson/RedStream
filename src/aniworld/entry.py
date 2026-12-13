@@ -1,20 +1,14 @@
 import logging
 import os
 import sys
-from pathlib import Path
 
 from .arguments import parse_args
-from .autodeps import ensure_patchright_chromium
-from .config import ACTION_METHODS, ANIWORLD_CONFIG_DIR, VERSION
-from .env import merge_env
+from .config import ACTION_METHODS, VERSION
 from .logger import get_logger
 from .models.common import run_each
-from .providers import resolve_provider
-
-merge_env(
-    Path(__file__).resolve().parent / ".env.example",
-    ANIWORLD_CONFIG_DIR / ".env",
-)
+from .models.common.batch import run_batch
+from .models.common.http import PlayerVerificationTimeout
+from .providers import normalize_url, resolve_provider
 
 logger = get_logger(__name__)
 
@@ -45,7 +39,43 @@ def validate_action(action: str):
 
 def run_action(obj, action: str):
     validate_action(action)
-    getattr(obj, action)()
+    result = getattr(obj, action)()
+    if isinstance(result, list) and result:
+        raise RuntimeError(f"{len(result)} episode(s) failed")
+    if (
+        action not in {"watch", "syncplay"}
+        or os.getenv("ANIWORLD_KEEP_WATCHING") != "1"
+    ):
+        return
+    season = getattr(obj, "season", None)
+    if season is None:
+        return
+    episodes = list(season.episodes)
+    for index, episode in enumerate(episodes):
+        if episode.url != obj.url:
+            continue
+        following = episodes[index + 1 :]
+        for next_episode in following:
+            for setting in ("selected_path", "selected_language", "selected_provider"):
+                setattr(next_episode, setting, getattr(obj, setting))
+        failures = run_each(following, action)
+        if failures:
+            raise RuntimeError(f"{len(failures)} following episode(s) failed")
+        break
+
+
+def model_for_url(url):
+    url = normalize_url(url)
+    provider = resolve_provider(url)
+    # A video URL is one episode even when a site's franchise pattern overlaps.
+    for pattern, model in (
+        (provider.episode_pattern, provider.episode_cls),
+        (provider.season_pattern, provider.season_cls),
+        (provider.series_pattern, provider.series_cls),
+    ):
+        if pattern and pattern.fullmatch(url):
+            return model(url=url)
+    raise ValueError(f"Invalid URL for provider: {url}")
 
 
 def aniworld():
@@ -55,11 +85,6 @@ def aniworld():
         logger.debug("Starting AniWorld-Downloader...")
         set_terminal_title()
         args = parse_args()
-
-        if os.getenv("ANIWORLD_DOWNLOAD_PATH") != "/app/Downloads":
-            logger.debug("Checking dependencies...")
-            ensure_patchright_chromium()
-            logger.debug("Dependencies OK")
 
         if args.web_ui:
             from .web import start_web_ui
@@ -104,74 +129,35 @@ def aniworld():
 
         action = (args.action or "download").lower()
 
-        # ===== no-menu path =====
-        if os.getenv("ANIWORLD_NO_MENU") == "1":
-            urls = args.url
-            logger.debug(urls)
-
-            if not urls:
+        no_menu = os.getenv("ANIWORLD_NO_MENU") == "1"
+        if no_menu:
+            logger.debug(args.url)
+            if not args.url:
                 raise ValueError("No URLs provided while using --no-menu")
-
-            for url in urls:
-                provider = resolve_provider(url)
-
-                if provider.series_pattern and provider.series_pattern.fullmatch(url):
-                    obj = provider.series_cls(url=url)
-
-                elif provider.season_pattern and provider.season_pattern.fullmatch(url):
-                    obj = provider.season_cls(url=url)
-
-                elif provider.episode_pattern and provider.episode_pattern.fullmatch(
-                    url
-                ):
-                    obj = provider.episode_cls(url=url)
-
-                else:
-                    raise ValueError(f"Invalid URL for provider: {url}")
-
-                run_action(obj, action)
-
-            return 0
-
-        # ===== menu path =====
-        # If multiple URLs are provided (e.g., via --episode-file), process them directly
-        if args.episode_file and args.url:
-            for url in args.url:
-                provider = resolve_provider(url)
-                if provider.episode_pattern.fullmatch(url):
-                    obj = provider.episode_cls(url=url)
-                elif provider.season_pattern and provider.season_pattern.fullmatch(url):
-                    obj = provider.season_cls(url=url)
-                elif provider.series_pattern and provider.series_pattern.fullmatch(url):
-                    obj = provider.series_cls(url=url)
-                else:
-                    raise ValueError(f"Invalid URL for provider: {url}")
-                run_action(obj, action)
-            return 0
+        if no_menu or (args.episode_file and args.url):
+            failures = run_batch(
+                args.url,
+                action,
+                lambda url: run_action(model_for_url(url), action),
+                str,
+            )
+            return int(bool(failures))
 
         from .search import search
 
         url = args.url[0] if args.url else search()
+        if not url:
+            return 1
 
         # FIX: replace s.to with serienstream.to to avoid issues with s.to being down
         url = url.replace("://s.to", "://serienstream.to")
+        url = normalize_url(url)
 
         provider = resolve_provider(url)
 
         # If provider is NOT AniWorld -> bypass menu
         if provider.name != "AniWorld" and provider.name != "SerienStream":
-            if provider.series_pattern and provider.series_pattern.fullmatch(url):
-                obj = provider.series_cls(url=url)
-
-            elif provider.season_pattern and provider.season_pattern.fullmatch(url):
-                obj = provider.season_cls(url=url)
-
-            elif provider.episode_pattern and provider.episode_pattern.fullmatch(url):
-                obj = provider.episode_cls(url=url)
-
-            else:
-                raise ValueError(f"Invalid URL for provider: {url}")
-
+            obj = model_for_url(url)
             run_action(obj, action)
             return 0
 
@@ -233,6 +219,10 @@ def aniworld():
     except KeyboardInterrupt:
         print("\nQuitting.", file=sys.stderr)
         return 130
+
+    except PlayerVerificationTimeout:
+        # The player already logged how to retry.
+        return 1
 
     except Exception as err:
         logger.exception("Unexpected error occurred")

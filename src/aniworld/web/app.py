@@ -1,5 +1,6 @@
 import hashlib
 import json
+import mimetypes
 import os
 import re
 import threading
@@ -535,10 +536,61 @@ def _proxy_image_url(url: str) -> str:
     return f"/api/proxy-image?url={quote(url, safe='')}"
 
 
+# Werkzeug types static files from the stdlib mimetypes table, which is seeded
+# from the machine: the registry on Windows, /etc/mime.types elsewhere. Plenty
+# of installs have .js mapped to text/plain there, and with the nosniff header
+# that makes browsers refuse the web app's scripts and stylesheet even though
+# every request returns 200. Pin the types we serve ourselves (ported from
+# upstream).
+_STATIC_MIME_TYPES = (
+    (".js", "text/javascript"),
+    (".mjs", "text/javascript"),
+    (".css", "text/css"),
+    (".json", "application/json"),
+    (".svg", "image/svg+xml"),
+    (".webp", "image/webp"),
+    (".woff2", "font/woff2"),
+    (".m3u8", "application/vnd.apple.mpegurl"),
+    (".ts", "video/mp2t"),
+)
+
+
+def _register_mime_types():
+    """Override whatever the machine thinks these extensions are."""
+    for extension, mime in _STATIC_MIME_TYPES:
+        mimetypes.add_type(mime, extension)
+
+
+_register_mime_types()
+
+
+def _proxy_options():
+    """Let waitress take the client IP from a reverse proxy we trust.
+
+    Only connections coming from ANIWORLD_WEB_TRUSTED_PROXY may set
+    X-Forwarded-For; the header is stripped from everyone else so a client
+    cannot fake its address (the login throttle counts per IP). Ported from
+    upstream.
+    """
+    trusted_proxy = os.getenv("ANIWORLD_WEB_TRUSTED_PROXY", "").strip()
+    if not trusted_proxy:
+        return {}
+    return {
+        "trusted_proxy": trusted_proxy,
+        "trusted_proxy_count": 1,
+        "trusted_proxy_headers": {"x-forwarded-for", "x-forwarded-proto"},
+        "clear_untrusted_proxy_headers": True,
+    }
+
+
 def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
 
     app = Flask(__name__)
     app_version = _get_version()
+
+    from .throttle import LoginThrottle
+
+    app.extensions["login_throttle"] = LoginThrottle()
 
     # The RedStream TV web app ships baked into every image (see Dockerfile),
     # but serving it — and its device-approval API — is opt-out at runtime
@@ -2754,9 +2806,29 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
             data = request.get_json(silent=True) or {}
             username = (data.get("username") or "").strip()
             password = data.get("password") or ""
+
+            # Brute-force protection (ported from upstream's login form).
+            throttle = app.extensions["login_throttle"]
+            ip = request.remote_addr
+            wait = throttle.retry_after(ip, username)
+            if wait:
+                import math as _math
+
+                minutes = max(1, _math.ceil(wait / 60))
+                resp = jsonify(
+                    {"error": f"Too many failed attempts. Try again in {minutes} minute(s)."}
+                )
+                resp.status_code = 429
+                resp.headers["Retry-After"] = str(_math.ceil(wait))
+                return resp
+
             user, err = _verify_user(username, password)
             if not user:
+                logger.warning("Failed login: user=%r ip=%s", username, ip)
+                if throttle.record_failure(ip, username):
+                    logger.warning("Login locked out: user=%r ip=%s", username, ip)
                 return jsonify({"error": err}), 401
+            throttle.record_success(username)
             token = create_api_token(user["id"])
             return jsonify({"token": token, "username": user["username"], "role": user["role"]})
 
@@ -2824,4 +2896,4 @@ def start_web_ui(
         # that serializes behind whatever's already in flight, which is a
         # real, user-visible source of the web UI feeling much slower than
         # the native app (which has no such shared bottleneck per client).
-        serve(app, host=host, port=port, threads=16)
+        serve(app, host=host, port=port, threads=16, **_proxy_options())

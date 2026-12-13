@@ -105,8 +105,14 @@ services:
     #   ANIWORLD_CAPTCHA_MANUAL: "0"                  # 1 = never auto-click, only your click in the Web UI counts
     #   ANIWORLD_CAPTCHA_TIMEOUT: ""                  # Seconds to wait for a solve, empty uses the built-in default
     #   ANIWORLD_CAPTCHA_DEBUG_LOG: "1"               # Log the captcha browser's console and network errors
-    #   ANIWORLD_NO_ADBLOCK: "0"                      # 1 = disable the ad-blocker, try this if a captcha page won't load
-    #   ANIWORLD_SPOOF_WEBGL: "0"                     # 1 = mask SwiftShader on GPU-less servers
+    #   ANIWORLD_UBLOCK: "0"                          # 1 = load uBlock Origin Lite into the captcha browser
+
+    # --- Site logins (uncomment the environment block to enable) ---
+    # A saved "remember me" cookie from a logged-in browser lets the player
+    # verification on these sites pass without a captcha. Prefer a private
+    # env_file for the real values.
+    #   ANIWORLD_ANIWORLD_REMEMBER_TOKEN: ""          # aniworld.to
+    #   ANIWORLD_SERIENSTREAM_REMEMBER_TOKEN: ""      # serienstream.to
 
     restart: unless-stopped
 

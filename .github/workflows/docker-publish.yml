@@ -28,9 +28,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@v4.1.2
-        with:
-          cosign-release: 'v3.0.6'
+        uses: sigstore/cosign-installer@v4.1.4
 
       # Add QEMU for multi-platform support (REQUIRED for ARM builds on x64 runners)
       - name: Set up QEMU
@@ -67,6 +65,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
+          pull: true
           push: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.push == true) }}
           platforms: linux/amd64,linux/arm64 # <--- Hinzugefügt für Multi-Arch Support
           tags: ${{ steps.meta.outputs.tags }}
@@ -77,6 +76,9 @@ jobs:
       - name: Sign the published Docker image
         if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.push == true) }}
         env:
-          TAGS: ${{ steps.meta.outputs.tags }}
+          # https://docs.github.com/en/actions/security-guides/security-hardening-for-github-actions#using-an-intermediate-environment-variable
+          IMAGE_TAG: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
           DIGEST: ${{ steps.build-and-push.outputs.digest }}
-        run: echo "${TAGS}" | xargs -I {} cosign sign --yes {}@${DIGEST}
+        # This step uses the identity token to provision an ephemeral certificate
+        # against the sigstore community Fulcio instance.
+        run: cosign sign --yes "${IMAGE_TAG%:*}@${DIGEST}"

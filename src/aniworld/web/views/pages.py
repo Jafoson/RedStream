@@ -13,7 +13,7 @@ from flask import (
 )
 
 from ...config import ANIWORLD_CONFIG_DIR, LANG_LABELS
-from .. import paths, settings_store, theming
+from .. import paths, settings_store, sitesearch, theming
 from ..media import WORKING_PROVIDERS
 
 bp = Blueprint("pages", __name__)
@@ -37,23 +37,21 @@ def custom_css():
     Not linked from the login or setup pages, so a theme can never restyle the
     form people type their password into.
     """
-    css = theming.read()
-    response = Response(css, mimetype="text/css")
-    # The link carries a content hash, so a cached copy is always the right one
-    # and a save shows up immediately under a new URL.
-    response.headers["Cache-Control"] = (
-        "public, max-age=31536000, immutable" if css else "no-store"
-    )
-    return response
+    return _themed_response(theming.read(), "text/css")
 
 
 @bp.route("/custom.frag")
 def custom_shader():
     """The theme's fragment shader. GLSL only, never executed on the server."""
-    source = theming.read_shader()
-    response = Response(source, mimetype="text/plain")
+    return _themed_response(theming.read_shader(), "text/plain")
+
+
+def _themed_response(text, mimetype):
+    response = Response(text, mimetype=mimetype)
+    # The link carries a content hash, so a cached copy is always the right one
+    # and a save shows up immediately under a new URL.
     response.headers["Cache-Control"] = (
-        "public, max-age=31536000, immutable" if source else "no-store"
+        "public, max-age=31536000, immutable" if text else "no-store"
     )
     return response
 
@@ -67,9 +65,10 @@ def index():
         megakino_lang_labels=MEGAKINO_LANGUAGES,
         supported_providers=WORKING_PROVIDERS,
         default_language=settings_store.default_language(),
-        htv_enabled=settings_store.htv_enabled(),
-        burningseries_enabled=settings_store.burningseries_enabled(),
-        kinox_enabled=settings_store.kinox_enabled(),
+        show_all_languages=settings_store.show_all_languages(),
+        english_sub_disabled=settings_store.english_sub_disabled(),
+        sites=settings_store.enabled_sites(),
+        genre_sites=sitesearch.GENRE_SITES,
     )
 
 

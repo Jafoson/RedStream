@@ -57,9 +57,9 @@ Episode properties (`stream_url`, `_episode_path`, `provider_data`, …) are all
 
 ### Download pipeline (`models/common/common.py`)
 
-`download()` → iterates provider attempt order with 3 retries each → resolves stream URL → invokes `_run_ffmpeg_with_progress()` → writes HLS output. Partial `.m3u8` and `_NNN.ts` files are deleted on any failure before trying the next provider.
+`download()` → iterates provider attempt order with 3 retries each → resolves stream URL → invokes `_run_ffmpeg_with_progress()` → writes HLS output. Partial `.m3u8` and `_NNN.ts` files are deleted (`remove_hls_output()`) on any failure before trying the next provider.
 
-**Output format**: `.m3u8` playlist + `_NNN.ts` segments (4 s each, `independent_segments`, `vod` playlist type). The `.m3u8` path is derived from `self._episode_path` (which itself comes from `NAMING_TEMPLATE`).
+**Output format**: `.m3u8` playlist + `_NNN.ts` segments (4 s each, `independent_segments`, `vod` playlist type), options built by `hls_output_kwargs()`. The `.m3u8` path is `self._episode_path.with_suffix(".m3u8")`, whatever extension `NAMING_TEMPLATE` carries (the shipped `.env.example` keeps upstream's `.mkv`, which the non-HLS backends — Hanime, hentai sites, Kinox, MegaKino, … — still need for their single-file downloads). This applies to every model whose `download` is `models/common/common.py:download` (AniWorld, SerienStream, FilmPalast). `check_downloaded()` accepts either layout: an HLS bundle next to the path, or a single file at the path. This is the one place the fork deliberately diverges from upstream's pipeline (which downloads into `.mkv` and muxes audio/video separately), so upstream tests that mock `_download_full_stream`/expect `.mkv` outputs fail here by design.
 
 `_run_ffmpeg_with_progress()` spawns FFmpeg as a subprocess, reads stderr byte-by-byte via a reader thread, and parses progress lines. Progress is tracked **per download**, not globally: `bind_progress_to_queue_item(queue_id)` binds the calling thread to a bucket in `_ffmpeg_progress_by_item`, so several concurrent downloads (see below) don't clobber each other's numbers; `get_ffmpeg_progress()` returns either one item's snapshot or the whole `{queue_id: progress}` map. Stall detection kills the process after 60 s of no progress.
 
@@ -150,7 +150,7 @@ Optional upscaling via `--anime4k High|Low|Remove`. Installs Anime4K GLSL shader
 
 ### Playwright / captcha (`src/aniworld/playwright/`)
 
-Some sites require solving a captcha. `autodeps.py:ensure_patchright_chromium()` (called at startup) downloads a Chromium build via `patchright` if needed. `web/captcha.py` exposes an endpoint for manual captcha solving in the web UI.
+Some sites require solving a captcha. `autodeps.py:ensure_patchright_chromium()` (called at startup) downloads a Chromium build via `patchright` if needed. `web/app.py`'s `/api/captcha/<queue_id>/…` endpoints expose the running Playwright session for manual solving in the web UI (upstream removed its separate `web/captcha.py`).
 
 ### Windows-specific behaviour
 
@@ -211,8 +211,11 @@ The active development branch is `models`. The `NAMING_TEMPLATE` and all fallbac
 
 ### Upstream-merge leftovers (do not build on these)
 
-The `merge: sync with upstream phoenixthrush/AniWorld-Downloader (233 commits)` commit brought in upstream's parallel rewrite of the web layer, which this fork deliberately did not adopt (see that commit's message) because it would have broken every endpoint the Flutter app and this fork's own browser UI depend on. Left behind, unwired, and **incompatible with this fork's actual `web/db.py`** (they expect `db._initialized`, `db.QUEUE_STATUSES`, `db.cancel_flags`, `db.reset_stale_running`, none of which exist here):
+Upstream is synced by merging `phoenixthrush/AniWorld-Downloader`'s `models` branch (last: `v.5.8.3`, Dec 2026, 273 commits). Each sync keeps this fork's own `web/app.py`, `web/auth.py`, `web/db.py`, `docker-compose.yaml`, Dockerfile web-app stage and the HLS download path, takes upstream for everything else, and hand-ports small upstream fixes into the kept files (the second sync ported the login throttle `web/throttle.py`, timing-safe `verify_user`, pinned static MIME types and `ANIWORLD_WEB_TRUSTED_PROXY`). Upstream's webhook (`web/webhook.py`) and its site toggles/`ANIWORLD_UI_LANGUAGE` only work in upstream's own worker/dashboard and are not wired into this fork.
 
+The first `merge: sync with upstream phoenixthrush/AniWorld-Downloader (233 commits)` commit brought in upstream's parallel rewrite of the web layer, which this fork deliberately did not adopt (see that commit's message) because it would have broken every endpoint the Flutter app and this fork's own browser UI depend on. Left behind, unwired, and **incompatible with this fork's actual `web/db.py`** (they expect e.g. `db._initialized`, `db.QUEUE_STATUSES`, `db.get_autosync_state`/`set_autosync_state`, `db.is_copy_queued_or_running`, which don't exist here; `cancel_flags`, `reset_stale_running` and `is_queue_force_cancelled` do):
+
+- `web/autosync.py`, `web/media.py`, `web/settings_store.py`, `web/discord_bot.py`, `web/apikeys.py`, `web/paths.py` are upstream's and partly call `db` functions this fork lacks (see above); `web/app.py` only uses `library`/`media` helpers from them.
 - `web/views/` (Flask blueprints, never registered in `create_app()`) and its templates/static assets (`queue.html`, `queue.js`, …).
 - `web/worker.py` — a single-item queue consumer; superseded by `web/download_worker.py` for the pool/profile-bucketed design. `autosync.py` used to call `worker.ensure_started()`, which crashed (see below) — that call was replaced with `download_worker.ensure_started()`.
 - `tests/test_worker.py`, `tests/test_db_queue.py`, `tests/test_api_queue.py`, `tests/test_theming.py`, and in fact **the entire pytest suite** (`tests/conftest.py`'s autouse `fresh_db` fixture does `monkeypatch.setattr(db, "_initialized", False)`, which fails for every test since that attribute doesn't exist) — this is a pre-existing, branch-wide breakage, not something any single feature session introduced. Fixing it means either adding the compatibility surface to `db.py` or rewriting `conftest.py` for this fork's actual init pattern; nobody has done either yet.

@@ -5,7 +5,8 @@ fixed list and series objects are stand-ins.
 """
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -171,7 +172,7 @@ def test_every_announced_episode_is_kept(feed, downloads):
     """One row per series, but all of its new episode URLs come along."""
     (downloads / "Naruto").mkdir()
     feed([entry("Naruto", "naruto", episode=5), entry("Naruto", "naruto", episode=6)])
-    urls = autosync.find_candidates()[0]["new_episode_urls"]
+    urls = list(autosync.find_candidates()[0]["new_episodes_with_langs"].keys())
     assert [url.rsplit("-", 1)[1] for url in urls] == ["5", "6"]
 
 
@@ -260,7 +261,7 @@ def candidate(
         "lang_folder": lang_folder,
         "root_name": root_name,
         "new_languages": set(languages),
-        "new_episode_urls": new_urls or [],
+        "new_episodes_with_langs": {url: set(languages) for url in (new_urls or [])},
     }
 
 
@@ -287,7 +288,7 @@ def test_another_copy_of_a_queued_series_is_not_blocked(
         series_url="https://aniworld.to/anime/stream/naruto", language="German Dub"
     )
     monkeypatch.setattr(
-        autosync, "_missing_episodes", lambda series, have: ["https://x/ep5"]
+        autosync, "_missing_episodes", lambda series, have, **kwargs: ["https://x/ep5"]
     )
     monkeypatch.setattr(
         autosync, "resolve_provider", lambda url: _FakeProvider("Naruto")
@@ -322,7 +323,9 @@ def test_a_new_episode_in_the_wrong_language_is_skipped(downloads):
 def test_a_series_with_nothing_missing_is_up_to_date(monkeypatch, downloads):
     folder = downloads / "german-dub" / "Naruto"
     folder.mkdir(parents=True)
-    monkeypatch.setattr(autosync, "_missing_episodes", lambda series, have: [])
+    monkeypatch.setattr(
+        autosync, "_missing_episodes", lambda series, have, **kwargs: []
+    )
     monkeypatch.setattr(
         autosync, "resolve_provider", lambda url: _FakeProvider("Naruto")
     )
@@ -340,7 +343,7 @@ def test_missing_episodes_are_queued(monkeypatch, downloads):
     monkeypatch.setattr(
         autosync,
         "_missing_episodes",
-        lambda series, have: ["https://x/ep5", "https://x/ep6"],
+        lambda series, have, **kwargs: ["https://x/ep5", "https://x/ep6"],
     )
     monkeypatch.setattr(
         autosync, "resolve_provider", lambda url: _FakeProvider("Naruto Shippuden")
@@ -365,7 +368,7 @@ def test_a_queued_sync_lands_in_the_custom_path_it_came_from(monkeypatch, tmp_pa
     folder.mkdir(parents=True)
     path_id = db.add_custom_path("Other", str(other))
     monkeypatch.setattr(
-        autosync, "_missing_episodes", lambda series, have: ["https://x/ep5"]
+        autosync, "_missing_episodes", lambda series, have, **kwargs: ["https://x/ep5"]
     )
     monkeypatch.setattr(
         autosync, "resolve_provider", lambda url: _FakeProvider("Naruto")
@@ -382,7 +385,7 @@ def test_the_preferred_language_is_picked_when_several_match(monkeypatch, downlo
     folder = downloads / "german-dub" / "Naruto"
     folder.mkdir(parents=True)
     monkeypatch.setattr(
-        autosync, "_missing_episodes", lambda series, have: ["https://x/ep5"]
+        autosync, "_missing_episodes", lambda series, have, **kwargs: ["https://x/ep5"]
     )
     monkeypatch.setattr(
         autosync, "resolve_provider", lambda url: _FakeProvider("Naruto")
@@ -423,7 +426,7 @@ def german_folder(monkeypatch, downloads):
 
 def _on_disk(monkeypatch, *pairs):
     """What this one copy already holds. Scoped per folder, not per library."""
-    monkeypatch.setattr(autosync, "episodes_in_folder", lambda folder: set(pairs))
+    monkeypatch.setattr(autosync, "episode_files_in_folder", lambda folder: set(pairs))
 
 
 def test_parsing_the_numbers_out_of_an_episode_url():
@@ -448,6 +451,48 @@ def test_only_the_announced_episode_is_queued(monkeypatch, new_only, german_fold
     assert row["status"] == "queued"
     queued = json.loads(db.get_queue_item(row["queue_id"])["episodes"])
     assert queued == [f"{EP}12"]
+
+
+@pytest.mark.parametrize("new_only", ["0", "1"])
+@pytest.mark.parametrize("has_clear_episode", [False, True])
+def test_autosync_reports_ambiguous_filenames_and_queues_other_episodes(
+    monkeypatch, german_folder, new_only, has_clear_episode
+):
+    monkeypatch.setenv("ANIWORLD_AUTOSYNC_NEW_ONLY", new_only)
+    season = SimpleNamespace(season_number=1)
+    season.episodes = [
+        SimpleNamespace(
+            url=f"{EP}{number}",
+            season=season,
+            season_episode_number=number,
+            episode_number=number + 1,
+        )
+        for number in range(1, 4 if has_clear_episode else 3)
+    ]
+    series = SimpleNamespace(seasons=[season], title="Naruto")
+    provider = SimpleNamespace(
+        series_cls=lambda url: series, season_cls=lambda url: season
+    )
+    monkeypatch.setattr(autosync, "resolve_provider", lambda url: provider)
+    _on_disk(monkeypatch, (1, 2))
+
+    row = autosync._handle(
+        candidate(
+            german_folder,
+            {"German Dub"},
+            lang_folder="german-dub",
+            new_urls=[episode.url for episode in season.episodes],
+        ),
+        "VOE",
+    )
+
+    assert "Skipped 2 episode(s) with ambiguous filenames" in row["reason"]
+    if has_clear_episode:
+        assert row["status"] == "queued"
+        assert json.loads(db.get_queue_item(row["queue_id"])["episodes"]) == [f"{EP}3"]
+    else:
+        assert row["status"] == "skipped"
+        assert db.get_queue() == []
 
 
 def test_the_gaps_are_left_alone(monkeypatch, new_only, german_folder):
@@ -497,7 +542,7 @@ def test_an_announced_episode_already_on_disk_is_not_requeued(
 
 
 def test_new_only_never_walks_the_series_page(monkeypatch, new_only, german_folder):
-    """The whole point of reading the numbers off the URL: no extra requests."""
+    """Resolve announced seasons without filling gaps across the whole series."""
     _on_disk(monkeypatch)
 
     def explode(series):
@@ -521,7 +566,7 @@ def test_the_setting_off_still_fills_the_series(monkeypatch, german_folder):
     monkeypatch.setattr(
         autosync,
         "_missing_episodes",
-        lambda series, have: [f"{EP}2", f"{EP}3", f"{EP}12"],
+        lambda series, have, **kwargs: [f"{EP}2", f"{EP}3", f"{EP}12"],
     )
     row = autosync._handle(
         candidate(
@@ -579,6 +624,17 @@ class _FakeProvider:
     def series_cls(self, url):
         return _FakeSeries(self._title)
 
+    def season_cls(self, url):
+        return SimpleNamespace(episodes=[], season_number=int(url.rsplit("-", 1)[1]))
+
+    def episode_cls(self, url, season=None):
+        season_number, number = autosync._numbers(url)
+        return SimpleNamespace(
+            url=url,
+            episode_number=number,
+            season=season or SimpleNamespace(season_number=season_number),
+        )
+
 
 # ---------------------------------------------------------------------------
 # Language preference order
@@ -612,7 +668,7 @@ def test_an_unknown_language_folder_falls_through_to_probing(downloads):
 # ---------------------------------------------------------------------------
 def _ran(hours_ago):
     db.set_autosync_state(
-        last_run=(datetime.now(timezone.utc) - timedelta(hours=hours_ago)).isoformat()
+        last_run=(datetime.now(UTC) - timedelta(hours=hours_ago)).isoformat()
     )
 
 
@@ -704,9 +760,7 @@ def test_switching_it_on_is_what_starts_the_clock(monkeypatch, fixed_times):
     Monday, find a fixed time long past, and queue downloads on the spot.
     """
     fixed_times("0 3 * * *")
-    monkeypatch.setattr(
-        autosync, "_anchored_at", datetime.now(timezone.utc) - timedelta(days=4)
-    )
+    monkeypatch.setattr(autosync, "_anchored_at", datetime.now(UTC) - timedelta(days=4))
     assert autosync._due() is True, "the stale anchor is what causes it"
 
     autosync._reset_anchor()
@@ -717,7 +771,7 @@ def test_switching_it_on_is_what_starts_the_clock(monkeypatch, fixed_times):
 def test_a_last_run_from_a_wrong_clock_is_ignored():
     """A box whose clock was years ahead once would otherwise never run again."""
     db.set_autosync_state(
-        last_run=(datetime.now(timezone.utc) + timedelta(days=900)).isoformat()
+        last_run=(datetime.now(UTC) + timedelta(days=900)).isoformat()
     )
     assert autosync._due() is True, "back to a fresh install, not parked in 2028"
 
@@ -725,7 +779,7 @@ def test_a_last_run_from_a_wrong_clock_is_ignored():
 def test_a_run_a_minute_ahead_is_left_alone():
     """Clocks drift, and a cycle stamps its start before it stamps anything."""
     db.set_autosync_state(
-        last_run=(datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat()
+        last_run=(datetime.now(UTC) + timedelta(minutes=1)).isoformat()
     )
     assert autosync._due() is False
 
@@ -800,6 +854,31 @@ def test_status_describes_the_schedule_in_the_ui_language(monkeypatch):
     assert autosync.status()["schedule"] == "Jeden Montag um 22:00"
 
 
+def test_the_worker_waits_for_a_manual_sync(monkeypatch):
+    """A manual sync holds the lock; the worker skips the tick quietly."""
+
+    class Stop(Exception):
+        pass
+
+    def stop(seconds):
+        raise Stop
+
+    ran = []
+    monkeypatch.setattr(autosync, "autosync_enabled", lambda: True)
+    monkeypatch.setattr(autosync, "run_cycle", lambda: ran.append(True))
+    monkeypatch.setattr(autosync.time, "sleep", stop)
+    assert autosync._due() is True
+
+    with autosync._run_lock, pytest.raises(Stop):
+        autosync._loop()
+    assert ran == []
+    assert autosync._due() is True, "still due once the manual sync is done"
+
+    with pytest.raises(Stop):
+        autosync._loop()
+    assert ran == [True]
+
+
 def test_a_full_cycle_with_nothing_to_do(feed, downloads):
     feed([])
     report = autosync.run_cycle()
@@ -819,7 +898,7 @@ def test_a_cycle_queues_what_it_finds(feed, monkeypatch, downloads):
     (downloads / "german-dub" / "Naruto").mkdir(parents=True)
     monkeypatch.setenv("ANIWORLD_LANG_SEPARATION", "1")
     monkeypatch.setattr(
-        autosync, "_missing_episodes", lambda series, have: ["https://x/ep5"]
+        autosync, "_missing_episodes", lambda series, have, **kwargs: ["https://x/ep5"]
     )
     monkeypatch.setattr(
         autosync, "resolve_provider", lambda url: _FakeProvider("Naruto")

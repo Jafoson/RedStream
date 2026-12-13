@@ -1,9 +1,7 @@
-import os
 import re
 from html import unescape
 from pathlib import Path
 
-from ...config import NAMING_TEMPLATE
 from ...extractors.provider.hanime_tv import (
     fetch_hanime_api_data,
     get_direct_link_from_hanime_tv,
@@ -18,6 +16,9 @@ from ..common.common import (
 from ..common.common import (
     watch as episode_watch,
 )
+from ..common.naming import naming_extension, naming_template, split_template_extension
+from ..common.paths import resolve_download_path
+from .series import HanimeTVSeries
 
 
 class HanimeTVEpisode:
@@ -81,21 +82,8 @@ class HanimeTVEpisode:
 
         self.__api_data = None
 
-    @staticmethod
-    def _is_valid_url(url):
-        return bool(
-            re.match(
-                r"^https?://(?:www\.)?hanime\.tv/"
-                r"(?:videos/hentai|hentai/video|playlists/[0-9a-z]+/video)/"
-                r"[A-Za-z0-9\-]+/?$",
-                url,
-                re.IGNORECASE,
-            )
-        )
-
-    @staticmethod
-    def _slug_from_url(url):
-        return url.rstrip("/").split("/")[-1]
+    _is_valid_url = staticmethod(HanimeTVSeries.is_valid_url)
+    _slug_from_url = staticmethod(HanimeTVSeries._slug_from_url)
 
     # -----------------------------
     # API DATA
@@ -147,8 +135,6 @@ class HanimeTVEpisode:
     @property
     def series(self):
         if self._series is None:
-            from .series import HanimeTVSeries
-
             self._series = HanimeTVSeries(self.url)
         return self._series
 
@@ -200,17 +186,12 @@ class HanimeTVEpisode:
 
     @property
     def selected_path(self):
-        raw_path = self.__selected_path_param or os.getenv(
-            "ANIWORLD_DOWNLOAD_PATH", str(Path.home() / "Downloads")
-        )
-        path = Path(raw_path).expanduser()
-        if not path.is_absolute():
-            path = Path.home() / path
-        return str(path)
+        return str(resolve_download_path(self.__selected_path_param))
 
     @selected_path.setter
     def selected_path(self, value):
         self.__selected_path_param = value
+        self.__is_downloaded = None
         self.__base_folder = None
         self.__folder_path = None
         self.__episode_path = None
@@ -297,8 +278,7 @@ class HanimeTVEpisode:
     @property
     def _base_folder(self):
         if self.__base_folder is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            parts = naming_template.split("/")
+            parts = naming_template().split("/")
             if len(parts) <= 1:
                 self.__base_folder = Path(self.selected_path)
             else:
@@ -319,8 +299,7 @@ class HanimeTVEpisode:
     @property
     def _folder_path(self):
         if self.__folder_path is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            parts = naming_template.split("/")
+            parts = naming_template().split("/")
             if len(parts) <= 2:
                 self.__folder_path = self._base_folder
             else:
@@ -339,14 +318,9 @@ class HanimeTVEpisode:
     @property
     def _file_name(self):
         if self.__file_name is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            try:
-                file_template = naming_template.split("/")[-1]
-            except IndexError:
-                file_template = "{title} S{season}E{episode}.mkv"
-
-            if "." in file_template:
-                file_template = ".".join(file_template.split(".")[:-1])
+            file_template, _ = split_template_extension(
+                naming_template().rpartition("/")[2]
+            )
 
             file_template = file_template.replace("%title%", "{title}")
             file_template = file_template.replace("%year%", "{year}")
@@ -370,16 +344,7 @@ class HanimeTVEpisode:
     @property
     def _file_extension(self):
         if self.__file_extension is None:
-            naming_template = os.getenv("ANIWORLD_NAMING_TEMPLATE", NAMING_TEMPLATE)
-            try:
-                file_part = naming_template.split("/")[-1]
-                if "." in file_part:
-                    ext = file_part.rsplit(".", 1)[-1]
-                    self.__file_extension = ext if ext else "mkv"
-                else:
-                    self.__file_extension = "mkv"
-            except IndexError:
-                self.__file_extension = "mkv"
+            self.__file_extension = naming_extension()
         return self.__file_extension
 
     @property

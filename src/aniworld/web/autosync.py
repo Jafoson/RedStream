@@ -18,14 +18,15 @@ the episodes the feed actually announced, for people who have gaps on purpose.
 import re
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from ..config import LANG_CODE_MAP, LANG_KEY_MAP, LANG_LABELS
 from ..logger import get_logger
-from ..providers import resolve_provider
+from ..models.common.numbering import downloaded_episode_owners, episode_is_downloaded
+from ..providers import normalize_url, resolve_provider
 from ..search import fetch_new_episodes
 from . import db, paths, schedule
-from .media import BADGE_ORDER, folder_matches_title
+from .media import BADGE_ORDER, episode_files_in_folder, folder_matches_title
 from .settings_store import (
     autosync_cron_schedule,
     autosync_enabled,
@@ -63,7 +64,7 @@ _anchored_at = None
 
 
 def _now():
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _local(moment):
@@ -73,7 +74,7 @@ def _local(moment):
 
 def _utc(wall_clock):
     """Naive local wall-clock time back to UTC."""
-    return wall_clock.astimezone(timezone.utc)
+    return wall_clock.astimezone(UTC)
 
 
 def _parse(value):
@@ -84,7 +85,7 @@ def _parse(value):
     if parsed is not None and parsed.tzinfo is None:
         # Hand-edited, or written by a version that stored it without one.
         # Everything else here is UTC, and comparing the two kinds raises.
-        parsed = parsed.replace(tzinfo=timezone.utc)
+        parsed = parsed.replace(tzinfo=UTC)
     return parsed
 
 
@@ -251,14 +252,14 @@ def find_candidates():
         }
         seen = announced.get(series_url)
         if seen:
-            seen["new_episode_urls"].append(entry["url"])
+            seen["new_episodes_with_langs"][entry["url"]] = set(labels)
             seen["new_languages"] |= labels
         else:
             announced[series_url] = {
                 "title": title,
                 "series_url": series_url,
-                "new_languages": labels,
-                "new_episode_urls": [entry["url"]],
+                "new_languages": set(labels),
+                "new_episodes_with_langs": {entry["url"]: set(labels)},
             }
 
     candidates = []
@@ -297,47 +298,57 @@ def episodes_in_folder(folder):
     look complete because the English copy next to it has the episode, and would
     then never be filled in.
     """
-    from .media import EPISODE_RE
-
-    found = set()
-    try:
-        files = folder.rglob("*")
-    except OSError:
-        return found
-
-    for file in files:
-        try:
-            if not file.is_file():
-                continue
-        except OSError:
-            continue
-        match = EPISODE_RE.search(file.name)
-        if match:
-            found.add((int(match.group(1)), int(match.group(2))))
-    return found
+    return set(episode_files_in_folder(folder))
 
 
-def _missing_episodes(series, have):
+def _missing_episodes(series, have, *, ambiguous_urls=None):
     """Episode URLs of a series that are not in this copy yet."""
     missing = []
     for season in series.seasons:
-        for episode in season.episodes:
-            if (season.season_number, episode.episode_number) not in have:
+        episodes = season.episodes
+        ambiguous = set()
+        downloaded_urls = set(
+            downloaded_episode_owners(
+                episodes, have, strict=False, ambiguous_urls=ambiguous
+            ).values()
+        )
+        for episode in episodes:
+            if episode.url in downloaded_urls:
+                continue
+            if episode.url not in ambiguous:
                 missing.append(episode.url)
+            elif ambiguous_urls is not None:
+                ambiguous_urls.add(episode.url)
     return missing
 
 
-def _announced_episodes(episode_urls, have):
+def _announced_episodes(episode_urls, have, *, ambiguous_urls=None):
     """Only the episodes the feed announced, minus whatever this copy has.
 
-    The season and episode number come off the URL, so unlike the fill mode this
-    never has to walk the series page for every season.
+    Resolve only the announced episodes, including their English title markers;
+    the URL alone always contains the seasonal index.
     """
-    return [
-        url
-        for url in episode_urls
-        if (numbers := _numbers(url)) is not None and numbers not in have
-    ]
+    missing = []
+    seasons = {}
+    for url in episode_urls:
+        if _numbers(url) is None:
+            continue
+        provider = resolve_provider(url)
+        season_url = url.rsplit("/episode-", 1)[0]
+        if season_url not in seasons:
+            seasons[season_url] = provider.season_cls(url=season_url)
+        season = seasons[season_url]
+        episode = next((entry for entry in season.episodes if entry.url == url), None)
+        if episode is None:
+            episode = provider.episode_cls(url=url, season=season)
+        ambiguous = set()
+        if episode_is_downloaded(episode, have, ambiguous_urls=ambiguous):
+            continue
+        if url not in ambiguous:
+            missing.append(url)
+        elif ambiguous_urls is not None:
+            ambiguous_urls.add(url)
+    return missing
 
 
 def _handle(candidate, provider_name):
@@ -346,7 +357,7 @@ def _handle(candidate, provider_name):
     Reasons are shown verbatim on the Auto-Sync page, so they read as sentences.
     """
     title = candidate["title"]
-    series_url = candidate["series_url"]
+    series_url = normalize_url(candidate["series_url"])
     report = {"title": title, "series_url": series_url, "where": _where(candidate)}
 
     have_languages = detect_languages(candidate["folder"], candidate["lang_folder"])
@@ -381,14 +392,33 @@ def _handle(candidate, provider_name):
             "reason": "This copy is already in the queue.",
         }
 
-    have = episodes_in_folder(candidate["folder"])
+    have = episode_files_in_folder(candidate["folder"])
     series = resolve_provider(series_url).series_cls(url=series_url)
+    ambiguous = set()
     if autosync_new_only():
-        missing = _announced_episodes(candidate.get("new_episode_urls") or [], have)
+        valid_urls = [
+            url
+            for url, langs in candidate.get("new_episodes_with_langs", {}).items()
+            if language in langs
+        ]
+        missing = _announced_episodes(valid_urls, have, ambiguous_urls=ambiguous)
     else:
-        missing = _missing_episodes(series, have)
+        missing = _missing_episodes(series, have, ambiguous_urls=ambiguous)
+        # Filter out episodes that are in the feed but lack the required language
+        feed_episodes = candidate.get("new_episodes_with_langs", {})
+        missing = [
+            url
+            for url in missing
+            if url not in feed_episodes or language in feed_episodes[url]
+        ]
+
+    if ambiguous:
+        report["reason"] = (
+            f"Skipped {len(ambiguous)} episode(s) with ambiguous filenames in this folder."
+        )
     if not missing:
-        return {**report, "status": "up-to-date", "language": language}
+        status = "skipped" if ambiguous else "up-to-date"
+        return {**report, "status": status, "language": language}
 
     queue_id = db.add_to_queue(
         title=series.title or title,
@@ -602,7 +632,8 @@ def _loop():
         try:
             # Re-read the settings every tick so a change takes effect
             if autosync_enabled():
-                if _due():
+                # A manual sync holds the lock; still due on the next tick
+                if _due() and not _run_lock.locked():
                     run_cycle()
             else:
                 _reset_anchor()
