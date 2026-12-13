@@ -7,6 +7,7 @@ import { isInWatchlist, addToWatchlist, removeFromWatchlist } from '../api/watch
 import { checkAutosync, addAutosync, removeAutosync } from '../api/autosync'
 import { findDownloadedFolder, getLibrary } from '../api/library'
 import { enqueueDownload } from '../api/queue'
+import { isDirectStreamEnabled } from '../api/live'
 import { HeroSection } from '../components/detail/HeroSection'
 import { SeasonTabs } from '../components/detail/SeasonTabs'
 import { EpisodeRow } from '../components/detail/EpisodeRow'
@@ -269,10 +270,14 @@ export function DetailPage() {
   // download (priority 1). Gated on initialSeasonReady rather than a
   // hardcoded season index 0, since the auto season-select above can move
   // seasonIndex away from 0 before this effect would otherwise notice.
-  // Runs once per page visit.
+  // Runs once per page visit. Skipped while direct streaming is on (the
+  // default): Play streams straight from the hoster then, so a background
+  // download would only burn disk, bandwidth and RAM (its captcha Chromium
+  // once OOM-killed the server) for something nobody asked to download.
   const prefetchedRef = useRef(false)
   useEffect(() => {
     if (prefetchedRef.current) return
+    if (isDirectStreamEnabled()) return
     if (!initialSeasonReady || !detail.data || !activeSeason) return
     const first = episodes.data?.[0]
     if (!first) return

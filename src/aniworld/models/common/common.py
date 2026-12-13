@@ -333,6 +333,16 @@ def check_downloaded(episode_path):
     if episode_path.suffix == ".m3u8" or not episode_path.exists():
         return result
 
+    # FFmpeg only writes #EXT-X-ENDLIST when it finishes the episode. A
+    # playlist without it is what a killed download (crash, restart, deploy)
+    # leaves behind — counting that as downloaded would skip the rest of the
+    # episode for good. The new download simply overwrites it.
+    try:
+        if "#EXT-X-ENDLIST" not in m3u8_path.read_text(encoding="utf-8", errors="ignore"):
+            return result
+    except OSError:
+        return result
+
     result["exists"] = True
     _probe_stream_languages(episode_path, result)
     return result

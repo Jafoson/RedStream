@@ -597,11 +597,17 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
     # via env.
     webapp_enabled = os.environ.get("ANIWORLD_ENABLE_WEBAPP", "1") == "1"
     if webapp_enabled:
+        from .admin_api import admin_bp
+        from .cast import cast_bp
         from .live_stream import live_bp
+        from .share import share_bp
         from .webapp_auth import webapp_bp
 
         app.register_blueprint(webapp_bp)
+        app.register_blueprint(admin_bp)
         app.register_blueprint(live_bp)
+        app.register_blueprint(cast_bp)
+        app.register_blueprint(share_bp)
 
     base_url = os.environ.get("ANIWORLD_WEB_BASE_URL", "").strip().rstrip("/")
     if base_url:
@@ -647,7 +653,10 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
         csrf.init_app(app)
         if webapp_enabled:
             csrf.exempt(webapp_bp)
+            csrf.exempt(admin_bp)
             csrf.exempt(live_bp)
+            csrf.exempt(cast_bp)
+            csrf.exempt(share_bp)
 
         if sso_enabled:
             init_oidc(app, force_sso=force_sso)
@@ -2137,6 +2146,9 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
 
         if deleted == 0:
             return jsonify({"error": "Nothing found to delete"}), 404
+        # The freed space should show up right away, not after the 5-minute
+        # storage-stats cache runs out.
+        _storage_cache.clear()
         return jsonify({"ok": True, "deleted": deleted})
 
     # ── Streaming endpoints ───────────────────────────────────────────────────
@@ -2767,6 +2779,9 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
             # creating a session (live.resolve) still needs a login.
             "live.playlist",
             "live.media",
+            # Cast/AirPlay playback of downloaded episodes: same idea, the
+            # token from POST /api/share (which needs a login) is the credential.
+            "share.serve",
         }
         for endpoint, view_func in list(app.view_functions.items()):
             if endpoint not in _exempt:
@@ -2807,8 +2822,14 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
             token = create_api_token(uid)
             return jsonify({"token": token, "username": username, "role": "admin"})
 
+        from .throttle import LoginThrottle
+
+        _login_throttle = LoginThrottle()
+
         @app.route("/api/auth/login", methods=["POST"])
         def api_auth_login():
+            import math
+
             from .db import verify_user as _verify_user
 
             data = request.get_json(silent=True) or {}

@@ -32,7 +32,9 @@ dependencies = [
   "packaging",                                                                # >=3.10
   "cryptography",                                                             # !=3.9.0, !=3.9.1, >=3.9
   "patchright",                                                               # >=3.10
-  "curl_cffi",                                                                # >=3.10
+  "curl_cffi",                                                                # >=3.10, TLS impersonation for Cloudflare-gated hosters (VOE)
+  "authlib",                                                                  # OIDC/SSO always wired up in web/auth.py, not optional here
+  "pychromecast",                                                             # server-side casting to Chromecast / Android TV (web/chromecast.py)
   'windows-curses; sys_platform == "win32" and python_version < "3.14"',      # Windows terminal menu
 ]
 

@@ -16,6 +16,11 @@ on:
         type: boolean
         default: false
 
+# A newer push to the same ref supersedes a build still running.
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}

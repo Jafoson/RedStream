@@ -12,7 +12,7 @@ ANIWORLD_WEB_SSO=1       # OIDC / SSO login (implies auth)
 ANIWORLD_WEB_FORCE_SSO=1 # SSO only, local login disabled
 ```
 
-When auth is enabled every endpoint requires either a valid **Flask session** (browser) or a **Bearer token** (API clients / Flutter app). A subset of endpoints additionally requires the **admin** role (see table below).
+When auth is enabled every endpoint requires either a valid **Flask session** (browser) or a **Bearer token** (API clients, the TV web app). A subset of endpoints additionally requires the **admin** role (see table below).
 
 ### Bearer Token Flow
 
@@ -648,6 +648,60 @@ Response:
 
 ---
 
+## Web App Access & Admin Dashboard
+
+Only registered while `ANIWORLD_ENABLE_WEBAPP=1` (default). Approvals happen
+in the server terminal: `aniworld --web-requests` lists every request with its
+ID, type (`webapp`/`admin`) and confirmation code, `--web-approve <id>`,
+`--web-deny <id>` and `--web-revoke <id>` decide them.
+
+### Request web app access *(public)*
+```
+POST /api/webapp/request-access
+GET  /api/webapp/request-access/<device_id>
+```
+The POST returns `{ "device_id", "status": "pending", "code" }`; poll the GET
+(which repeats the `code`) until `status` is `approved` (then it carries a
+normal bearer `token`), `denied` or `revoked`. The browser shows the code so
+the admin can match it to the row in `--web-requests`.
+
+---
+
+### Request admin dashboard access *(web app bearer token required)*
+```
+POST /api/webapp/admin-access
+GET  /api/webapp/admin-access/<device_id>
+```
+Same flow, but the approval must be given for the request of type `admin` in
+the terminal — it can't be approved from the dashboard. The first poll after
+approval returns `{ "status": "approved", "token" }`; the token is handed out
+only once (later polls say `"used"`) and stays valid until it is revoked
+(`POST /api/admin/logout` or `aniworld --web-revoke <id>`).
+
+---
+
+### Admin API *(header `X-Admin-Token: <admin token>`)*
+
+All `/api/admin/*` routes answer `401` without a live admin token (with
+`--web-auth` they additionally need the normal bearer token).
+
+| Method & path | Purpose |
+|---|---|
+| `GET /api/admin/session` | `{ id, approved_at, ip_address }` of the current admin session |
+| `POST /api/admin/logout` | Revoke the current admin session |
+| `GET /api/admin/access-requests` | `{ requests: [...], current_session_id }`, all types, newest first |
+| `POST /api/admin/access-requests/<id>/approve` | Approve a pending `webapp` request (`403` for `admin` requests) |
+| `POST /api/admin/access-requests/<id>/deny` | Deny a pending request |
+| `POST /api/admin/access-requests/<id>/revoke` | Revoke an approved request |
+| `POST /api/admin/access-requests/bulk` | Body `{ "ids": [..], "action": "approve" \| "deny" \| "revoke" }` → `{ done: [ids], failed: [{ id, error }] }`; each id is handled on its own |
+| `GET /api/admin/profiles` | Profiles with `entries`, `completed`, `last_watched` |
+| `GET /api/admin/history?profile_id=&series_url=&q=&sort=&limit=&offset=` | `{ entries: [...], total }` — watch progress rows; `sort` = `recent` (default) \| `oldest` \| `episode` \| `episode_desc` \| `title` |
+| `GET /api/admin/history/series?profile_id=&q=&sort=&limit=&offset=` | `{ series: [...], total }` — grouped per profile + series with `episodes`, `completed`, highest (`latest_season/latest_episode`) and last watched (`last_season/last_episode`) episode; `sort` = `recent` \| `latest_episode` \| `title` \| `episodes` |
+| `DELETE /api/admin/history/<entry_id>` | Forget one watched episode (the profile hasn't seen it anymore) |
+| `DELETE /api/admin/history?profile_id=&series_url=` | Forget a whole series for one profile |
+
+---
+
 ## Direct Streaming
 
 Plays an episode that isn't downloaded straight from the hoster, relayed
@@ -674,6 +728,30 @@ GET /api/live/<sid>/media?u=<b64url>      # segment / key / MP4, Range supported
 only credential these two routes need — a plain `<video src>` can't send an
 Authorization header. A session only relays hosts that appeared in its own
 playlists (`403` otherwise).
+
+---
+
+## Login-free playback URLs (Google Cast / AirPlay)
+
+A Chromecast / Android TV or an Apple TV fetches the stream itself and can't send the `Authorization` header. The direct-stream relay (`/api/live/<sid>/…`) is already login-free (the session id is the credential); for downloaded episodes:
+
+```
+POST /api/share
+```
+
+Body `{ "path": "/api/stream/files/…/Show S01E001.m3u8" }` (the path from `GET /api/stream`) → `{ "url": "/api/share/<token>/Show%20S01E001.m3u8", "expires_in": 43200 }`. `GET /api/share/<token>/<file>` needs no login and serves only that episode's `.m3u8`/`.ts` files (Range supported) for 12 h. `/api/share/*` and `/api/live/*` send CORS headers (`Access-Control-Allow-Origin: *`, `Range` allowed), which the Cast receiver needs. Clients load the absolute URL on Google's Default Media Receiver (`application/x-mpegurl`, TS segments) or hand it to AirPlay.
+
+## Cast ("Auf TV abspielen")
+
+Lets the Android app remote-control a browser that runs the TV web app.
+Only registered while `ANIWORLD_ENABLE_WEBAPP=1`; everything is in memory.
+
+| Method & path | Side | Purpose |
+|---|---|---|
+| `POST /api/cast/heartbeat` | screen | Body `{ screen_id?, name, state }` (+ `X-Profile-ID`), every ~1.5 s. Registers the screen (unknown/missing `screen_id` → a new one is returned), stores its state (`status` idle/loading/playing/paused/buffering, episode fields, `position`, `duration`) and returns `{ screen_id, commands: [...] }` — each queued command exactly once. |
+| `DELETE /api/cast/screens/<id>` | screen | Screen mode switched off |
+| `GET /api/cast/screens` | controller | `{ screens: [{ id, name, kind, profile_id, profile_name, online, seconds_since_seen, state }] }` — screens with a heartbeat in the last 10 s (`kind: "browser"`), plus Chromecast / Android TV devices the server found itself (`kind: "chromecast"`, `id: "gc-…"`, `model`). Commands to a `gc-` id are executed by the server directly (it casts the episode, saves progress and moves on to the next episode by itself). |
+| `POST /api/cast/screens/<id>/command` | controller | `{ type: "play", episode_url, series_url, series_title, season, episode_number, episode_title?, language?, provider?, absolute_episode_number? }` (plays under the sender's `X-Profile-ID`), `{ type: "seek", position \| delta }`, or `{ type: "pause" \| "resume" \| "toggle" \| "stop" }`. `404` if the screen is offline; commands expire after 30 s. |
 
 ---
 

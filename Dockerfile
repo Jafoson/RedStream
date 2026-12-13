@@ -3,8 +3,9 @@
 # ==========================================
 # The site's only web frontend — served same-origin by the Python backend at
 # the root (see app.py's `index` route, webapp_auth.py for the device-approval
-# API it talks to). It replaced the Flutter web build, so the Flutter project
-# (app/) only targets native Android/TV builds.
+# API it talks to) — this is what makes the "no manual server URL, no normal
+# login" web app work. The separate /react dashboard that used to be served
+# at this same root was removed — this is the one and only web UI now.
 #
 # --platform=$BUILDPLATFORM: the output is architecture-independent JS/HTML,
 # so on a multi-platform build (linux/amd64,linux/arm64) this runs natively

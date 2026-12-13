@@ -378,25 +378,25 @@ def parse_args():
     webui.add_argument(
         "--web-requests",
         action="store_true",
-        help="List web-app (Flutter web) access requests and exit",
+        help="List web-app and admin-dashboard access requests and exit",
     )
     webui.add_argument(
         "--web-approve",
         metavar="ID",
         type=int,
-        help="Approve a pending web-app access request by ID and exit",
+        help="Approve a pending web-app or admin-dashboard access request by ID and exit",
     )
     webui.add_argument(
         "--web-deny",
         metavar="ID",
         type=int,
-        help="Deny a pending web-app access request by ID and exit",
+        help="Deny a pending web-app or admin-dashboard access request by ID and exit",
     )
     webui.add_argument(
         "--web-revoke",
         metavar="ID",
         type=int,
-        help="Revoke a previously approved web-app access request by ID and exit",
+        help="Revoke a previously approved web-app or admin-dashboard access request by ID and exit",
     )
 
     # =========================
@@ -455,53 +455,63 @@ def parse_args():
 
         if args.web_approve is not None:
             ok, err, info = approve_web_access_request(args.web_approve)
-            if ok:
-                console.print(
-                    f"[green]Approved request #{args.web_approve}.[/green] "
+            if ok and info["kind"] == "admin":
+                print(
+                    f"Approved admin request #{args.web_approve}. "
+                    "That browser can open the admin dashboard until you revoke it "
+                    f"(--web-revoke {args.web_approve})."
+                )
+            elif ok:
+                print(
+                    f"Approved request #{args.web_approve}. "
                     f"That browser is now logged in as admin '{info['username']}'."
                 )
             else:
-                console.print(f"[red]Error:[/red] {err}")
+                print(f"Error: {err}")
                 raise SystemExit(1)
         elif args.web_deny is not None:
             ok, err = deny_web_access_request(args.web_deny)
             if ok:
-                console.print(f"[yellow]Denied request #{args.web_deny}.[/yellow]")
+                print(f"Denied request #{args.web_deny}.")
             else:
-                console.print(f"[red]Error:[/red] {err}")
+                print(f"Error: {err}")
                 raise SystemExit(1)
         elif args.web_revoke is not None:
             ok, err = revoke_web_access_request(args.web_revoke)
             if ok:
-                console.print(
-                    f"[yellow]Revoked request #{args.web_revoke}.[/yellow] "
+                print(
+                    f"Revoked request #{args.web_revoke}. "
                     "That browser must request access again."
                 )
             else:
-                console.print(f"[red]Error:[/red] {err}")
+                print(f"Error: {err}")
                 raise SystemExit(1)
 
         rows = list_web_access_requests()
         if not rows:
-            console.print("No web-app access requests yet.")
+            print("No web-app access requests yet.")
         else:
-            from rich.table import Table
-
-            table = Table(title="Web-App Access Requests")
-            table.add_column("ID")
-            table.add_column("Status")
-            table.add_column("IP")
-            table.add_column("User-Agent")
-            table.add_column("Requested")
-            for r in rows:
-                table.add_row(
+            columns = ("ID", "Type", "Code", "Status", "IP", "User-Agent", "Requested")
+            table = [
+                (
                     str(r["id"]),
+                    r.get("kind") or "webapp",
+                    r.get("code") or "",
                     r["status"],
                     r["ip_address"] or "",
                     (r["user_agent"] or "")[:48],
-                    r["requested_at"],
+                    r["requested_at"] or "",
                 )
-            console.print(table)
+                for r in rows
+            ]
+            widths = [
+                max(len(col), *(len(row[i]) for row in table))
+                for i, col in enumerate(columns)
+            ]
+            print("Access Requests (Type admin = admin dashboard)")
+            print("  ".join(c.ljust(w) for c, w in zip(columns, widths)))
+            for row in table:
+                print("  ".join(v.ljust(w) for v, w in zip(row, widths)))
 
         raise SystemExit(0)
 
