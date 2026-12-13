@@ -501,8 +501,66 @@ def _inject_session_cookies(context, url):
         context.add_cookies(cookies)
 
 
+# What the viewer needs to see of the page, best first: the site's
+# "Stream wird vorbereitet" modal (text + widget), else the widget itself.
+# Searched in every frame, since the widget can sit inside the player iframe;
+# bounding boxes come back in the main page's coordinates either way.
+_FOCUS_SELECTORS = (
+    "#playerPrepareModal .modal-content",
+    "#playerPrepareModal .modal-dialog",
+    "#playerPrepareModal",
+    "altcha-widget",
+    ".cf-turnstile",
+    'iframe[src*="challenges.cloudflare.com"]',
+    'iframe[src*="hcaptcha.com"]',
+    ".h-captcha",
+    ".g-recaptcha",
+    'iframe[src*="recaptcha"]',
+)
+_FOCUS_PAD = 24
+_FOCUS_MIN = (360, 200)
+
+
+def _focus_clip(page):
+    """The region of the page around the verification, or None for all of it."""
+    viewport = page.viewport_size or {}
+    vw, vh = viewport.get("width"), viewport.get("height")
+    if not vw or not vh:
+        return None
+    for selector in _FOCUS_SELECTORS:
+        for frame in page.frames:
+            try:
+                for element in frame.query_selector_all(selector):
+                    try:
+                        if not element.is_visible():
+                            continue
+                        box = element.bounding_box()
+                    finally:
+                        element.dispose()
+                    if not box or box["width"] < 20 or box["height"] < 20:
+                        continue
+                    width = max(box["width"] + 2 * _FOCUS_PAD, _FOCUS_MIN[0])
+                    height = max(box["height"] + 2 * _FOCUS_PAD, _FOCUS_MIN[1])
+                    x = box["x"] + box["width"] / 2 - width / 2
+                    y = box["y"] + box["height"] / 2 - height / 2
+                    x = min(max(0, x), max(0, vw - width))
+                    y = min(max(0, y), max(0, vh - height))
+                    width, height = min(width, vw - x), min(height, vh - y)
+                    if width < 20 or height < 20:
+                        continue
+                    return {"x": int(x), "y": int(y), "width": int(width), "height": int(height)}
+            except Error:
+                continue
+    return None
+
+
 class CaptchaSession:
-    """Exchange screenshots and clicks with the queue page."""
+    """Exchange screenshots and clicks with the queue page.
+
+    The screenshot is cropped to the verification itself when it can be
+    found (_focus_clip), so the viewer sees just the widget; clicks arrive in
+    that cropped image's pixels and are shifted back by the crop's offset.
+    """
 
     def __init__(self):
         self.screenshot = b""
@@ -510,13 +568,16 @@ class CaptchaSession:
         self.clicks = queue.Queue()
         self.done = False
         self.result_url = None
+        self.offset = (0, 0)
 
     def get_screenshot(self):
         with self.lock:
             return self.screenshot
 
     def enqueue_click(self, x, y):
-        self.clicks.put((x, y))
+        with self.lock:
+            ox, oy = self.offset
+        self.clicks.put((x + ox, y + oy))
 
     def update(self, page):
         while True:
@@ -526,12 +587,19 @@ class CaptchaSession:
                 break
             page.mouse.click(x, y)
         try:
+            clip = _focus_clip(page)
+        except Exception as exc:
+            logger.debug("CAPTCHA focus lookup failed: %s", exc)
+            clip = None
+        try:
             # The queue sends clicks in image pixels, which must match page.mouse.
-            screenshot = page.screenshot(
-                type="jpeg", quality=65, scale="css", timeout=3000
-            )
+            options = {"type": "jpeg", "quality": 70, "scale": "css", "timeout": 3000}
+            if clip:
+                options["clip"] = clip
+            screenshot = page.screenshot(**options)
             with self.lock:
                 self.screenshot = screenshot
+                self.offset = (clip["x"], clip["y"]) if clip else (0, 0)
         except Error as exc:
             logger.debug("CAPTCHA screenshot unavailable: %s", exc)
 

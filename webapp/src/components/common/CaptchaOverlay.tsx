@@ -67,8 +67,8 @@ export function CaptchaOverlay() {
       <div className="captcha-overlay__panel">
         <h2 className="captcha-overlay__title">Kurz bestätigen</h2>
         <p className="captcha-overlay__hint">
-          Die Seite möchte vor dem Abspielen eine Bestätigung. Klicke oder tippe im Bild unten, wie du es auf der
-          Seite selbst tun würdest – danach startet der Stream automatisch.
+          Die Seite möchte vor dem Abspielen eine Bestätigung. Klicke oder tippe unten auf die Abfrage – danach
+          startet der Stream automatisch.
         </p>
         <div className="captcha-overlay__frame">
           {src ? (

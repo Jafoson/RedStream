@@ -45,8 +45,10 @@
 
 .captcha-overlay__img {
   display: block;
-  max-width: 100%;
-  max-height: 70vh;
+  /* The server crops the image to the verification widget, which is small —
+     show it enlarged so it is easy to tap. Clicks are scaled back. */
+  width: min(100%, 640px);
+  height: auto;
   cursor: pointer;
   touch-action: manipulation;
 }
