@@ -5,8 +5,12 @@
 !LICENSE
 !MANIFEST.in
 !src/
+# Fork: TV web app sources for the webapp-builder stage.
+!webapp/
 
 # Keep local runtime settings and generated Python files out of src/.
 **/.env
 **/__pycache__
 **/*.egg-info
+**/node_modules
+webapp/dist
