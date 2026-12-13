@@ -743,7 +743,7 @@ Body `{ "path": "/api/stream/files/…/Show S01E001.m3u8" }` (the path from `GET
 
 ## Cast ("Auf TV abspielen")
 
-Lets the Android app remote-control a browser that runs the TV web app.
+Lets the phone view of the web app remote-control a browser that runs the TV web app.
 Only registered while `ANIWORLD_ENABLE_WEBAPP=1`; everything is in memory.
 
 | Method & path | Side | Purpose |

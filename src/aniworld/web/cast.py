@@ -2,7 +2,7 @@
 
 Every TV web app tab that has screen mode on (Settings → Bildschirm) sends a
 heartbeat every ~1.5 s: its name, active profile and what it's playing. The
-Android app lists the screens that are online and queues commands for one
+phone view of the web app lists the screens that are online and queues commands for one
 (play an episode, pause/resume, seek, stop); the screen picks them up with
 its next heartbeat. Everything lives in memory: after a server restart the
 screens simply re-register with their next heartbeat.
