@@ -3,12 +3,12 @@
 // (the hosters need Referer/Origin headers a browser can't send).
 //
 // Resolving runs as a background job on the server: some sites (S.to from
-// the server's datacenter IP) only show the player after a verification in a
-// real browser that the viewer has to complete. While that is waiting, the
-// job reports `captcha: true` and <CaptchaOverlay> (mounted once at the app
-// root) shows the server browser's screen and forwards the viewer's clicks.
+// the server's datacenter IP) gate the player behind a verification. The
+// backend's browser solves that itself (ALTCHA/Turnstile); while it works the
+// job reports `captcha: true`, which only drives a small loading hint
+// (captchaStore) — no viewer interaction is needed.
 import { ApiError, apiFetch } from './client'
-import { hideCaptcha, showCaptcha } from './captchaStore'
+import { setVerifying } from './captchaStore'
 
 export type LiveKind = 'hls' | 'file'
 
@@ -61,18 +61,17 @@ export async function resolveLiveStream(
       await sleep(POLL_MS, opts.signal)
       const state = await apiFetch<LiveJob>(`/api/live/jobs/${job}`, { signal: opts.signal })
       if (state.status === 'resolving') {
-        if (state.captcha) showCaptcha(job)
-        else hideCaptcha(job)
+        setVerifying(state.captcha)
         continue
       }
-      hideCaptcha(job)
+      setVerifying(false)
       if (state.status === 'done' && state.url && state.kind) {
         return { url: state.url, kind: state.kind, provider: state.provider ?? '' }
       }
       throw new ApiError(state.error || 'Direct streaming unavailable', 502)
     }
   } catch (err) {
-    hideCaptcha(job)
+    setVerifying(false)
     if (opts.signal?.aborted) void cancelLiveJob(job)
     throw err
   }

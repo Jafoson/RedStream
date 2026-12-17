@@ -11,6 +11,7 @@ import { getStreamUrl } from '../api/stream'
 import { findNextEpisodeAfter, getPreferredLanguage, setSeriesLanguage } from '../api/series'
 import { cancelQueueItem, enqueueDownload, findQueueItemByEpisode, getQueue, type QueueItem } from '../api/queue'
 import { isDirectStreamEnabled, resolveLiveStream, type LiveKind } from '../api/live'
+import { useVerifying } from '../api/captchaStore'
 import { languageLabel } from '../components/player/PlayerControls'
 import { clearNowPlaying, setNowPlaying, type NowPlaying } from '../cast/playback'
 import type { DownloadPlayState, NextEpisodeRef, PlayerState } from '../navigation/playerState'
@@ -26,6 +27,8 @@ export function DownloadPlayPage() {
   const s = state as DownloadPlayState | null
 
   const [status, setStatus] = useState<'resolving' | 'streaming' | 'queued' | 'downloading' | 'failed'>('resolving')
+  // True while the server's browser is solving a site verification for this resolve.
+  const verifying = useVerifying()
   // Shown once direct streaming was tried and didn't work for this episode.
   const [streamUnavailable, setStreamUnavailable] = useState(false)
   const [percent, setPercent] = useState<number | null>(null)
@@ -323,6 +326,9 @@ export function DownloadPlayPage() {
               {status === 'queued' && 'In der Warteschlange…'}
               {status === 'downloading' && `Lädt herunter… ${percent !== null ? `${Math.round(percent)}%` : ''}`}
             </p>
+            {verifying && (
+              <p className="download-play__note">Kurze Bestätigung wird automatisch geprüft…</p>
+            )}
             {streamUnavailable && (
               <p className="download-play__note">Direktes Streaming ist für diese Folge nicht möglich – sie wird heruntergeladen.</p>
             )}

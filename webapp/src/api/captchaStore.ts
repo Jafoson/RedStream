@@ -1,24 +1,19 @@
-// Which direct-stream resolve job is waiting for the viewer to complete a
-// browser verification on the server (see api/live.ts). One at a time — the
-// server runs a single verification browser anyway.
+// Whether a direct-stream resolve is currently waiting on the server's browser
+// verification (see api/live.ts). The backend solves ALTCHA/Turnstile itself,
+// so this only drives a small "wird geprüft…" hint — there is no viewer
+// overlay the viewer has to complete by hand.
 import { useSyncExternalStore } from 'react'
 
-let current: number | null = null
+let verifying = false
 const listeners = new Set<() => void>()
 
 function emit() {
   for (const l of listeners) l()
 }
 
-export function showCaptcha(jobId: number): void {
-  if (current === jobId) return
-  current = jobId
-  emit()
-}
-
-export function hideCaptcha(jobId: number): void {
-  if (current !== jobId) return
-  current = null
+export function setVerifying(active: boolean): void {
+  if (verifying === active) return
+  verifying = active
   emit()
 }
 
@@ -27,6 +22,6 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
-export function useCaptchaJob(): number | null {
-  return useSyncExternalStore(subscribe, () => current)
+export function useVerifying(): boolean {
+  return useSyncExternalStore(subscribe, () => verifying)
 }
