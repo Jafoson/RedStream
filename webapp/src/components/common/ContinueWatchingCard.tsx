@@ -6,8 +6,6 @@ import './ContinueWatchingCard.css'
 export interface ContinueWatchingCardProps {
   title: string
   episodeLabel: string
-  /** Episode name appended to the label ("S1:E5 · Der Weg des Helden"). */
-  episodeTitle?: string
   left?: string
   thumbnailUrl?: string | null
   // Series' own horizontal/landscape backdrop — used when the episode has no
@@ -25,7 +23,6 @@ export interface ContinueWatchingCardProps {
 export function ContinueWatchingCard({
   title,
   episodeLabel,
-  episodeTitle,
   left,
   thumbnailUrl,
   seriesBackdropUrl,
@@ -51,13 +48,12 @@ export function ContinueWatchingCard({
       {left && <div className="cw-left">{left}</div>}
       <div className="cw-play">
         <span>
-          <Icon name="play" w={22} />
-          Fortsetzen
+          <Icon name="play" w={24} />
         </span>
       </div>
       <div className="cw-info">
         <div className="cw-name">{title}</div>
-        <div className="cw-ep">{episodeTitle ? `${episodeLabel} · ${episodeTitle}` : episodeLabel}</div>
+        <div className="cw-ep">{episodeLabel}</div>
         <div className="cw-bar">
           <i style={{ width: `${Math.round(progress * 100)}%` }} />
         </div>

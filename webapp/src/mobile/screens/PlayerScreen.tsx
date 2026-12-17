@@ -6,10 +6,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { HlsPlayer } from '../../components/player/HlsPlayer'
 import { getProviders, setSeriesLanguage } from '../../api/series'
-import { getEpisodeProgress, getSkipTimes, saveProgress } from '../../api/stream'
-import { useQuery } from '@tanstack/react-query'
+import { getEpisodeProgress, saveProgress } from '../../api/stream'
 import { useCast } from '../CastContext'
-import { OptionRow, Sheet, StateBox } from '../components'
 import { epCode, formatTime, languageLabel, sortLanguages } from '../format'
 import { MIcon } from '../icons'
 import type { PlayItem } from '../types'
@@ -41,7 +39,7 @@ export function PlayerScreen() {
   const [error, setError] = useState<string | null>(null)
   const [languages, setLanguages] = useState<string[]>([])
   const [controls, setControls] = useState(true)
-  const [langSheet, setLangSheet] = useState(false)
+  const [langMenu, setLangMenu] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState({ current: 0, duration: 0 })
   const [scrub, setScrub] = useState<number | null>(null)
@@ -56,13 +54,6 @@ export function PlayerScreen() {
   itemRef.current = item
   const resumeRef = useRef<number | null>(null)
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const skipQ = useQuery({
-    queryKey: ['m-skip', item?.seriesTitle, item?.episodeNumber],
-    queryFn: () => getSkipTimes(item!.seriesTitle, item!.episodeNumber),
-    enabled: !!item?.seriesTitle,
-    staleTime: 10 * 60_000,
-    retry: false,
-  })
 
   const close = useCallback(() => {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
@@ -222,17 +213,19 @@ export function PlayerScreen() {
   if (!item) {
     return (
       <div className="m-player">
-        <StateBox
-          icon="info"
-          title="Keine Folge ausgewählt"
-          action={{ label: 'Zur Startseite', onClick: () => navigate('/', { replace: true }) }}
-        />
+        <div className="m-player__center">
+          <p>Keine Folge ausgewählt.</p>
+          <button type="button" className="m-btn m-btn--outline" onClick={() => navigate('/', { replace: true })}>
+            Zur Startseite
+          </button>
+        </div>
       </div>
     )
   }
 
   const toggleControls = () => {
     setControls((v) => !v)
+    setLangMenu(false)
     scheduleHide()
   }
   const togglePlay = () => {
@@ -247,7 +240,7 @@ export function PlayerScreen() {
     scheduleHide()
   }
   const switchLanguage = (lang: string) => {
-    setLangSheet(false)
+    setLangMenu(false)
     if (lang === item.language) return
     save()
     const position = videoRef.current?.currentTime ?? null
@@ -281,238 +274,169 @@ export function PlayerScreen() {
       v?.webkitEnterFullscreen?.()
     }
   }
-  const showAirplay = () =>
-    (videoRef.current as (HTMLVideoElement & { webkitShowPlaybackTargetPicker?: () => void }) | null)?.webkitShowPlaybackTargetPicker?.()
 
   const shown = controls || !resolved || !!error
   const current = scrub ?? time.current
-  const next = resolved?.next
-  const op = skipQ.data?.op
-  const canSkipIntro = !!op && !!resolved && !error && time.current >= op.start - 1 && time.current < op.end - 1
-  const epLine = epCode(item.season, item.episodeNumber) + (item.episodeTitle ? ` · ${item.episodeTitle}` : '')
-
-  const nextCardControls = (
-    <>
-      {countdown !== null && (
-        <button
-          type="button"
-          className="m-btn m-btn--ghost"
-          onClick={() => {
-            nextCancelledRef.current = true
-            setCountdown(null)
-          }}
-        >
-          Abbrechen
-        </button>
-      )}
-      <button type="button" className="m-btn m-btn--primary" onClick={goNext}>
-        <MIcon name="play" size={20} />
-        Jetzt ansehen
-      </button>
-    </>
-  )
 
   return (
-    <div className="m-player">
-      <div className="m-stage" ref={stageRef}>
-        {resolved && (
-          <HlsPlayer
-            key={resolved.url}
-            ref={videoRef}
-            src={resolved.url}
-            kind={resolved.kind}
-            native={NATIVE_HLS}
-            onFatalError={(reason) => setError(`Wiedergabe fehlgeschlagen: ${reason}`)}
-          />
-        )}
-        <div className={'m-player__tap' + (shown ? ' shown' : '')} onClick={toggleControls} />
+    <div className="m-player" ref={stageRef}>
+      {resolved && (
+        <HlsPlayer
+          key={resolved.url}
+          ref={videoRef}
+          src={resolved.url}
+          kind={resolved.kind}
+          native={NATIVE_HLS}
+          onFatalError={(reason) => setError(`Wiedergabe fehlgeschlagen: ${reason}`)}
+        />
+      )}
+      <div className={'m-player__tap' + (shown ? ' shown' : '')} onClick={toggleControls} />
 
-        {!resolved && !error && (
-          <div className="m-vstate" role="status">
-            <div className="m-spinner" />
-            <strong>Stream wird vorbereitet…</strong>
-            <span>RedStream sucht eine Quelle und wechselt bei Problemen automatisch den Anbieter.</span>
+      {!resolved && !error && (
+        <div className="m-player__center">
+          <div className="m-spinner" />
+          <p>Stream wird vorbereitet…</p>
+        </div>
+      )}
+      {error && (
+        <div className="m-player__center">
+          <p className="m-error-text">{error}</p>
+          <div className="m-row">
+            <button type="button" className="m-btn m-btn--primary" onClick={() => setLoad((l) => ({ ...l, key: l.key + 1 }))}>
+              Erneut versuchen
+            </button>
+            <button type="button" className="m-btn m-btn--outline" onClick={close}>
+              Schließen
+            </button>
           </div>
-        )}
-        {error && (
-          <div className="m-vstate" role="alert">
-            <MIcon name="error" size={32} className="m-err-ic" />
-            <strong>Wiedergabe nicht möglich</strong>
-            <span>{error}</span>
-            <div className="m-vstate__acts">
-              <button type="button" className="m-btn m-btn--primary m-btn--block" onClick={() => setLoad((l) => ({ ...l, key: l.key + 1 }))}>
-                <MIcon name="refresh" size={20} />
-                Erneut versuchen
-              </button>
-              <button type="button" className="m-btn m-btn--glass m-btn--block" onClick={close}>
-                Schließen
-              </button>
-            </div>
+        </div>
+      )}
+
+      {nextCard && resolved?.next && !error && (
+        <div className="m-nextcard">
+          <div className="m-nextcard__text">
+            <span className="m-dim">Nächste Folge{countdown !== null ? ` in ${countdown} s` : ''}</span>
+            <strong>
+              {epCode(resolved.next.season, resolved.next.episodeNumber)}
+              {resolved.next.episodeTitle ? ` · ${resolved.next.episodeTitle}` : ''}
+            </strong>
           </div>
-        )}
-
-        {canSkipIntro && op && (
-          <button
-            type="button"
-            className="m-skip"
-            onClick={() => {
-              if (videoRef.current) videoRef.current.currentTime = op.end
-            }}
-          >
-            Intro überspringen
-            <MIcon name="skipNext" size={18} />
-          </button>
-        )}
-
-        {nextCard && next && !error && (
-          <div className="m-nextcard">
-            <div className="m-nextcard__text">
-              <span className="m-dim">Nächste Folge{countdown !== null ? ` in ${countdown} s` : ''}</span>
-              <strong>
-                {epCode(next.season, next.episodeNumber)}
-                {next.episodeTitle ? ` · ${next.episodeTitle}` : ''}
-              </strong>
-            </div>
-            {nextCardControls}
-          </div>
-        )}
-
-        {shown && (
-          <>
-            <div className="m-player__top">
-              <button type="button" className="m-icon-btn" aria-label="Zurück" onClick={close}>
-                <MIcon name="back" />
-              </button>
-              <div className="m-player__title">
-                <strong>{item.seriesTitle}</strong>
-                <span>{epLine}</span>
-              </div>
-              {/* The info panel below the video is hidden in landscape / fullscreen — these stand in for it there. */}
-              {languages.length > 0 && (
-                <button type="button" className="m-icon-btn m-land-only" aria-label="Sprache" onClick={() => setLangSheet(true)}>
-                  <MIcon name="translate" />
-                </button>
-              )}
-              <button type="button" className="m-icon-btn m-land-only" aria-label={cast.target ? `Auf ${cast.target.name} abspielen` : 'Auf TV abspielen'} onClick={toTv}>
-                <MIcon name="tv" />
-              </button>
-            </div>
-
-            {resolved && !error && (
-              <div className="m-player__middle">
-                <button type="button" className="m-icon-btn m-icon-btn--big" aria-label="10 Sek. zurück" onClick={() => skip(-10)}>
-                  <MIcon name="replay10" size={36} />
-                </button>
-                <button type="button" className="m-player__play" aria-label={playing ? 'Pause' : 'Abspielen'} onClick={togglePlay}>
-                  <MIcon name={playing ? 'pause' : 'play'} size={38} />
-                </button>
-                <button type="button" className="m-icon-btn m-icon-btn--big" aria-label="10 Sek. vor" onClick={() => skip(10)}>
-                  <MIcon name="forward10" size={36} />
-                </button>
-              </div>
-            )}
-
-            {resolved && !error && (
-              <div className="m-player__bottom">
-                <input
-                  type="range"
-                  className="m-player__seek"
-                  aria-label="Position"
-                  min={0}
-                  max={Math.max(time.duration, 1)}
-                  step={1}
-                  value={current}
-                  style={{ ['--fill' as string]: `${time.duration ? (current / time.duration) * 100 : 0}%` }}
-                  onChange={(e) => {
-                    setScrub(Number(e.target.value))
-                    if (hideTimer.current) clearTimeout(hideTimer.current)
-                  }}
-                  onPointerUp={() => {
-                    if (scrub !== null && videoRef.current) videoRef.current.currentTime = scrub
-                    setScrub(null)
-                    scheduleHide()
-                  }}
-                  onKeyUp={() => {
-                    if (scrub !== null && videoRef.current) videoRef.current.currentTime = scrub
-                    setScrub(null)
-                  }}
-                />
-                <div className="m-player__times">
-                  <span>
-                    {formatTime(current)} <span className="m-dim">· {formatTime(time.duration)}</span>
-                  </span>
-                  <button type="button" className="m-icon-btn" aria-label="Vollbild" onClick={fullscreen}>
-                    <MIcon name="fullscreen" />
-                  </button>
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-
-      <div className="m-pinfo">
-        <h1>{item.seriesTitle}</h1>
-        <p>{epLine}</p>
-
-        <div className="m-pact">
-          {languages.length > 0 && (
-            <button type="button" onClick={() => setLangSheet(true)}>
-              <MIcon name="translate" size={24} />
-              <span>{item.language ? languageLabel(item.language).split(' · ')[0] : 'Sprache'}</span>
+          {countdown !== null && (
+            <button
+              type="button"
+              className="m-btn m-btn--ghost"
+              onClick={() => {
+                nextCancelledRef.current = true
+                setCountdown(null)
+              }}
+            >
+              Abbrechen
             </button>
           )}
-          <button type="button" className={cast.target ? 'on' : ''} onClick={toTv}>
-            <MIcon name={cast.target ? 'castOn' : 'tv'} size={24} />
-            <span>{cast.target ? cast.target.name : 'Auf TV'}</span>
-          </button>
-          {airplay && (
-            <button type="button" onClick={showAirplay}>
-              <MIcon name="airplay" size={24} />
-              <span>AirPlay</span>
-            </button>
-          )}
-          {next && (
-            <button type="button" onClick={goNext}>
-              <MIcon name="skipNext" size={24} />
-              <span>Nächste</span>
-            </button>
-          )}
-          <button type="button" onClick={fullscreen}>
-            <MIcon name="fullscreen" size={24} />
-            <span>Vollbild</span>
+          <button type="button" className="m-btn m-btn--primary" onClick={goNext}>
+            <MIcon name="play" size={20} />
+            Jetzt ansehen
           </button>
         </div>
+      )}
 
-        {next && (
-          <div className="m-next">
-            <span className="m-next__ic">
-              <MIcon name="skipNext" size={26} />
-            </span>
-            <div className="m-next__tx">
-              <small>Nächste Folge{countdown !== null ? ` in ${countdown} s` : ''}</small>
-              <strong>{epCode(next.season, next.episodeNumber)}</strong>
-              {next.episodeTitle && <span>{next.episodeTitle}</span>}
+      {shown && (
+        <>
+          <div className="m-player__top">
+            <button type="button" className="m-icon-btn" aria-label="Zurück" onClick={close}>
+              <MIcon name="back" />
+            </button>
+            <div className="m-player__title">
+              <strong>{item.seriesTitle}</strong>
+              <span>
+                {epCode(item.season, item.episodeNumber)}
+                {item.episodeTitle ? ` · ${item.episodeTitle}` : ''}
+              </span>
             </div>
-            {nextCard ? (
-              <div className="m-next__acts">{nextCardControls}</div>
-            ) : (
-              <button type="button" className="m-icon-btn" aria-label="Nächste Folge jetzt ansehen" onClick={goNext}>
-                <MIcon name="play" />
+            {languages.length > 0 && (
+              <div className="m-player__lang">
+                <button type="button" className="m-icon-btn" aria-label="Sprache" onClick={() => setLangMenu((v) => !v)}>
+                  <MIcon name="translate" />
+                </button>
+                {langMenu && (
+                  <div className="m-menu m-menu--right">
+                    {languages.map((l) => (
+                      <button key={l} type="button" onClick={() => switchLanguage(l)}>
+                        <span className="m-menu__check">{l === item.language && <MIcon name="check" size={18} />}</span>
+                        {languageLabel(l)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {airplay && (
+              <button
+                type="button"
+                className="m-icon-btn"
+                aria-label="AirPlay"
+                onClick={() =>
+                  (videoRef.current as (HTMLVideoElement & { webkitShowPlaybackTargetPicker?: () => void }) | null)?.webkitShowPlaybackTargetPicker?.()
+                }
+              >
+                <MIcon name="airplay" />
               </button>
             )}
+            <button type="button" className="m-btn m-btn--ghost" onClick={toTv}>
+              <MIcon name="tv" size={20} />
+              {cast.target ? `Auf ${cast.target.name}` : 'Auf TV'}
+            </button>
           </div>
-        )}
-      </div>
 
-      {langSheet && (
-        <Sheet title="Sprache" onClose={() => setLangSheet(false)}>
-          <div role="radiogroup" aria-label="Sprache">
-            {languages.map((l) => (
-              <OptionRow key={l} title={languageLabel(l)} selected={l === item.language} onClick={() => switchLanguage(l)} />
-            ))}
-          </div>
-        </Sheet>
+          {resolved && !error && (
+            <div className="m-player__middle">
+              <button type="button" className="m-icon-btn m-icon-btn--big" aria-label="10 Sek. zurück" onClick={() => skip(-10)}>
+                <MIcon name="replay10" size={40} />
+              </button>
+              <button type="button" className="m-player__play" aria-label={playing ? 'Pause' : 'Abspielen'} onClick={togglePlay}>
+                <MIcon name={playing ? 'pause' : 'play'} size={40} />
+              </button>
+              <button type="button" className="m-icon-btn m-icon-btn--big" aria-label="10 Sek. vor" onClick={() => skip(10)}>
+                <MIcon name="forward10" size={40} />
+              </button>
+            </div>
+          )}
+
+          {resolved && !error && (
+            <div className="m-player__bottom">
+              <input
+                type="range"
+                className="m-player__seek"
+                min={0}
+                max={Math.max(time.duration, 1)}
+                step={1}
+                value={current}
+                style={{ ['--fill' as string]: `${time.duration ? (current / time.duration) * 100 : 0}%` }}
+                onChange={(e) => {
+                  setScrub(Number(e.target.value))
+                  if (hideTimer.current) clearTimeout(hideTimer.current)
+                }}
+                onPointerUp={() => {
+                  if (scrub !== null && videoRef.current) videoRef.current.currentTime = scrub
+                  setScrub(null)
+                  scheduleHide()
+                }}
+                onKeyUp={() => {
+                  if (scrub !== null && videoRef.current) videoRef.current.currentTime = scrub
+                  setScrub(null)
+                }}
+              />
+              <div className="m-player__times">
+                <span>
+                  {formatTime(current)} <span className="m-dim">· {formatTime(time.duration)}</span>
+                </span>
+                <button type="button" className="m-icon-btn" aria-label="Vollbild" onClick={fullscreen}>
+                  <MIcon name="fullscreen" />
+                </button>
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   )

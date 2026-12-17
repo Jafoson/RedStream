@@ -1,30 +1,14 @@
 .section {
   margin: 30px 0 6px;
 }
-.rail-section .section-title {
-  margin: 0;
-}
-.section-meta {
-  font-size: 0.5em;
-  font-weight: 700;
-  letter-spacing: 0;
-  color: var(--muted-2);
-  padding: 3px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-}
-.rail-wrap {
-  position: relative;
-}
 .rail {
   display: flex;
   gap: 20px;
-  /* Focused cards scale up (--focus-scale, see .poster.is-foc / .cw.is-foc)
-     and carry a 5px ring + halo + glow — top/bottom padding must exceed that
-     overflow or overflow-y:hidden (needed to keep native horizontal
-     scrolling from also scrolling vertically) clips the artwork. */
-  padding: 26px var(--gutter-x) 34px;
-  scroll-padding: 0 var(--gutter-x);
+  /* Focused cards scale up (transform: scale(1.07), see .poster.is-foc /
+     .cw.is-foc) — top/bottom padding must exceed that overflow or
+     overflow-y:hidden (needed to keep native horizontal scrolling from also
+     scrolling vertically) clips the artwork at the row edges. */
+  padding: 22px 44px 28px;
   overflow-x: auto;
   overflow-y: hidden;
   scroll-behavior: smooth;
@@ -35,91 +19,4 @@
 }
 .row-anchor {
   scroll-margin-top: 24px;
-}
-
-.rail-arrow {
-  display: none;
-}
-
-/* ── TV ──────────────────────────────────────────────────────────────────────
-   Bigger rhythm, wide continue-watching cards, rails that run off the right
-   edge ("Peek") with a soft fade so it's clear there's more to the right. */
-html[data-form='tv'] .section {
-  margin: 34px 0 0;
-}
-html[data-form='tv'] .section-head {
-  margin-bottom: 4px;
-}
-html[data-form='tv'] .rail {
-  gap: 28px;
-  padding: 40px var(--gutter-x) 52px;
-  scroll-padding: 0 calc(var(--gutter-x) + 120px) 0 var(--gutter-x);
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 72px), transparent);
-  mask-image: linear-gradient(90deg, #000 calc(100% - 72px), transparent);
-}
-html[data-form='tv'] .rail-section {
-  --cw-w: clamp(300px, 22vw, 420px);
-  --cw-h: clamp(176px, 12.4vw, 236px);
-}
-html[data-form='tv'] .section-meta {
-  font-size: 20px;
-  padding: 4px 14px;
-}
-
-/* ── PC ──────────────────────────────────────────────────────────────────────
-   Tighter rhythm; hover-revealed paging arrows. */
-html[data-form='pc'] .section {
-  margin: 20px 0 0;
-}
-html[data-form='pc'] .section-head {
-  margin-bottom: 0;
-}
-html[data-form='pc'] .rail {
-  gap: 18px;
-  padding: 16px var(--gutter-x) 26px;
-}
-html[data-form='pc'] .rail-section {
-  --cw-w: clamp(250px, 19vw, 320px);
-  --cw-h: clamp(146px, 11vw, 186px);
-}
-html[data-form='pc'] .rail-arrow {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 12;
-  width: 40px;
-  height: 64px;
-  display: grid;
-  place-items: center;
-  border-radius: 12px;
-  background: rgba(23, 18, 14, 0.88);
-  border: 1px solid var(--line-2);
-  color: #fff;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.16s, background 0.16s;
-}
-html[data-form='pc'] .rail-arrow--prev {
-  left: 6px;
-}
-html[data-form='pc'] .rail-arrow--next {
-  right: 6px;
-}
-html[data-form='pc'] .rail-wrap:hover .rail-arrow {
-  opacity: 1;
-  pointer-events: auto;
-}
-html[data-form='pc'] .rail-arrow:hover {
-  background: var(--accent);
-  border-color: transparent;
-}
-
-@media (max-width: 1023px) {
-  .rail {
-    gap: 14px;
-    padding: 14px var(--gutter-x) 22px;
-  }
-  .section {
-    margin: 22px 0 0;
-  }
 }

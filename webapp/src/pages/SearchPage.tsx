@@ -10,20 +10,7 @@ import { useAutoScrollRow } from '../tv/alignRow'
 import { useGridColumns } from '../tv/useGridColumns'
 import { chunk } from '../tv/gridColumns'
 import { Icon } from '../components/layout/icons'
-import { useFormFactor } from '../styles/useFormFactor'
 import './SearchPage.css'
-
-const KEYS = ['abcdef', 'ghijkl', 'mnopqr', 'stuvwx', 'yzäöüß', '123456', '7890.-'].map((line) => [...line])
-KEYS.push(['Leerzeichen', '⌫', 'Leeren'])
-const HISTORY = 'redstream.search.recent'
-function readRecent(): string[] {
-  try {
-    const values = JSON.parse(localStorage.getItem(HISTORY) || '[]')
-    return Array.isArray(values) ? values.filter((v) => typeof v === 'string').slice(0, 5) : []
-  } catch {
-    return []
-  }
-}
 
 type Category = 'all' | 'series' | 'anime' | 'movies'
 const CATEGORIES: { id: Category; label: string }[] = [
@@ -69,10 +56,7 @@ export function SearchPage() {
   const { focus, setFocus } = useFocusEngine()
   const scrollerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const form = useFormFactor()
-  const tv = form === 'tv'
-  const [recent, setRecent] = useState(readRecent)
-  const COLS = Math.max(2, useGridColumns() - (tv ? 2 : form === 'pc' && recent.length ? 1 : 0))
+  const COLS = useGridColumns()
   const [query, setQuery] = useState('')
   const [debounced, setDebounced] = useState('')
   const [category, setCategory] = useState<Category>('all')
@@ -99,57 +83,23 @@ export function SearchPage() {
 
   const seed = useQuery({ queryKey: ['browse', 'popular-animes'], queryFn: getPopularAnimes, enabled: !debounced })
   const list = useMemo(() => (debounced ? results.data : seed.data) ?? [], [debounced, results.data, seed.data])
-  const best = form === 'pc' && debounced ? list[0] : undefined
-  const rows = useMemo(() => chunk(best ? list.slice(1) : list, COLS), [best, list, COLS])
-  const keys = tv ? KEYS : []
-  const history = form === 'pc' ? recent : []
-  const start = 1 + Number(!!history.length) + Number(!!best)
-  const lengths = Array.from(
-    { length: Math.max(keys.length, rows.length) },
-    (_, i) => (keys[i]?.length ?? 0) + (rows[i]?.length ?? 0),
-  )
-  function typeKey(key: string) {
-    setQuery((q) => (key === '⌫' ? q.slice(0, -1) : key === 'Leeren' ? '' : q + (key === 'Leerzeichen' ? ' ' : key)))
-  }
-  function remember() {
-    if (!debounced || form !== 'pc') return
-    const values = [debounced, ...recent.filter((v) => v !== debounced)].slice(0, 5)
-    setRecent(values)
-    try {
-      localStorage.setItem(HISTORY, JSON.stringify(values))
-    } catch {
-      /* private browsing */
-    }
-  }
+  const rows = useMemo(() => chunk(list, COLS), [list, COLS])
+
   useRegisterNav(
-    [CATEGORIES.length, ...(history.length ? [history.length] : []), ...(best ? [1] : []), ...lengths],
+    [CATEGORIES.length, ...rows.map((r) => r.length)],
     (row, col) => {
-      if (!row) return setCategory(CATEGORIES[col].id)
-      if (history.length && row === 1) return setQuery(history[col])
-      const index = row - start
-      const key = keys[index]?.[col]
-      if (key) return typeKey(key)
-      const item = index < 0 ? best : rows[index]?.[col - (keys[index]?.length ?? 0)]
-      if (item) {
-        remember()
-        goToDetail(navigate, item.url, item.title, item.poster_url)
+      if (row === 0) {
+        setCategory(CATEGORIES[col].id)
+        setFocus({ region: 'content', row: 0, col })
+        return
       }
+      const item = rows[row - 1]?.[col]
+      if (item) goToDetail(navigate, item.url, item.title, item.poster_url)
     },
-    [category, list, COLS, form, debounced, recent],
+    [category, list.length, COLS],
   )
+
   useAutoScrollRow(scrollerRef)
-  const focused = (row: number, col: number) => focus.region === 'content' && focus.row === row && focus.col === col
-  useEffect(() => {
-    if (
-      tv &&
-      focus.origin === 'keyboard' &&
-      focus.region === 'content' &&
-      focus.row <= KEYS.length &&
-      focus.col < KEYS[focus.row - 1]?.length
-    ) {
-      scrollerRef.current?.scrollTo({ top: 0 })
-    }
-  }, [tv, focus])
 
   // The query <input> keeps native DOM focus (autoFocus) independently of
   // the D-pad's logical row/col — otherwise Left/Right would forever move
@@ -193,94 +143,32 @@ export function SearchPage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Titel oder Genre suchen"
-            aria-label="Titel oder Genre suchen"
-            autoFocus={!tv}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') remember()
-            }}
+            autoFocus
           />
         </div>
       </div>
 
-      <div className="search-layout">
-        {tv && (
-          <aside className="search-keys">
-            {keys.map((line, i) => (
-              <div key={i} data-row={rows[i] ? undefined : i + start}>
-                {line.map((key, col) => (
-                  <button
-                    key={key}
-                    aria-label={key === '⌫' ? 'Letztes Zeichen löschen' : key}
-                    className={focused(i + start, col) ? 'is-foc' : ''}
-                    onMouseEnter={(e) => setFocus({ region: 'content', row: i + start, col }, e)}
-                    onClick={() => typeKey(key)}
-                  >
-                    {key}
-                  </button>
-                ))}
-              </div>
-            ))}
-          </aside>
-        )}
-        {!!history.length && (
-          <aside className="search-history" data-row="1">
-            <h2>Zuletzt gesucht</h2>
-            {history.map((term, i) => (
-              <button
-                key={term}
-                className={focused(1, i) ? 'is-foc' : ''}
-                onMouseEnter={(e) => setFocus({ region: 'content', row: 1, col: i }, e)}
-                onClick={() => setQuery(term)}
-              >
-                {term}
-              </button>
-            ))}
-          </aside>
-        )}
-        <section className="search-matches">
-          {best && (
-            <button
-              data-row={start - 1}
-              className={'search-best' + (focused(start - 1, 0) ? ' is-foc' : '')}
-              onMouseEnter={(e) => setFocus({ region: 'content', row: start - 1, col: 0 }, e)}
-              onClick={() => {
-                remember()
-                goToDetail(navigate, best.url, best.title, best.poster_url)
-              }}
-            >
-              {best.poster_url && <img src={best.poster_url} alt="" />}
-              <span>
-                <small>Bester Treffer</small>
-                {best.title}
-              </span>
-            </button>
-          )}
-          <div className="results-head" aria-live="polite">
-            <span className="rc">{debounced ? 'Ergebnisse' : 'Beliebte Titel'}</span>
-            <span className="rn">{list.length} Titel</span>
-          </div>
-
-          {debounced && results.isFetching ? (
-            <div className="search-empty">Suche läuft …</div>
-          ) : debounced && results.isError ? (
-            <div className="search-empty">Suche fehlgeschlagen</div>
-          ) : debounced && list.length === 0 ? (
-            <div className="search-empty">
-              <Icon name="search" w={60} />
-              <div className="big">Keine Treffer für „{debounced}"</div>
-              <div>Versuch einen anderen Titel oder ein Genre.</div>
-            </div>
-          ) : (
-            rows.map((row, ri) => (
-              <div className="results-grid row-anchor" data-row={ri + start} onClickCapture={remember} key={ri}>
-                {row.map((item, ci) => (
-                  <ResultCard key={item.url} item={item} rowIndex={ri + start} col={ci + (keys[ri]?.length ?? 0)} />
-                ))}
-              </div>
-            ))
-          )}
-        </section>
+      <div className="results-head">
+        <span className="rc">{debounced ? 'Ergebnisse' : 'Beliebte Titel'}</span>
+        <span className="rn">{list.length} Titel</span>
       </div>
+
+      {debounced && list.length === 0 ? (
+        <div className="search-empty">
+          <Icon name="search" w={60} />
+          <div className="big">Keine Treffer für „{debounced}"</div>
+          <div>Versuch einen anderen Titel oder ein Genre.</div>
+        </div>
+      ) : (
+        rows.map((row, ri) => (
+          <div className="results-grid row-anchor" data-row={ri + 1} key={ri}>
+            {row.map((item, ci) => (
+              <ResultCard key={item.url} item={item} rowIndex={ri + 1} col={ci} />
+            ))}
+          </div>
+        ))
+      )}
+      <div style={{ height: 40 }} />
     </div>
   )
 }

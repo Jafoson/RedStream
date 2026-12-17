@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import './Modal.css'
 
@@ -9,17 +9,6 @@ export interface ModalProps {
 }
 
 export function Modal({ title, onClose, children }: ModalProps) {
-  const dialogRef = useRef<HTMLDivElement>(null)
-
-  // Move keyboard focus into the dialog (unless a child already took it via
-  // autoFocus) and hand it back to the opener on close.
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null
-    const dlg = dialogRef.current
-    if (dlg && !dlg.contains(document.activeElement)) dlg.focus()
-    return () => opener?.focus?.()
-  }, [])
-
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') onClose()
@@ -40,7 +29,7 @@ export function Modal({ title, onClose, children }: ModalProps) {
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="modal panel" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={dialogRef}>
+      <div className="modal panel">
         <div className="modal__header">
           <h3 className="text-title-md modal__title">{title}</h3>
           <button type="button" className="modal__close" onClick={onClose} aria-label="Schließen">

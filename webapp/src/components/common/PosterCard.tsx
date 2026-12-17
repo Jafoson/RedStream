@@ -1,8 +1,4 @@
 import { useEffect, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
-import { addToWatchlist } from '../../api/watchlist'
-import { useToast } from '../../tv/ToastContext'
-import { Icon } from '../layout/icons'
 import './PosterCard.css'
 
 // Ported from the Claude Design project's data.jsx (P) — byte-for-byte the
@@ -34,40 +30,9 @@ function artStyle(title: string): React.CSSProperties {
   }
 }
 
-const KIND_LABEL = { anime: 'ANIME', series: 'SERIE', movie: 'FILM' } as const
-
-/** Hover quick action (PC): small round button revealed on the poster. */
-export interface PosterQuickAction {
-  label: string
-  icon: string
-  onSelect: () => void
-}
-
-/** "Zu Meine Liste" quick action for any browse/search item. */
-export function useWatchlistQuickAction() {
-  const toast = useToast()
-  const queryClient = useQueryClient()
-  return (item: { url: string; title: string; poster_url?: string }): PosterQuickAction => ({
-    label: 'Zu Meine Liste',
-    icon: 'plus',
-    onSelect: () => {
-      addToWatchlist(item.url, item.title, item.poster_url)
-        .then(() => {
-          toast(`„${item.title}“ zu Meine Liste hinzugefügt`)
-          queryClient.invalidateQueries({ queryKey: ['watchlist'] })
-          queryClient.invalidateQueries({ queryKey: ['watchlist-check', item.url] })
-        })
-        .catch(() => toast('Konnte nicht zu Meine Liste hinzugefügt werden'))
-    },
-  })
-}
-
 export interface PosterCardProps {
   title: string
   subtitle?: string
-  /** Extra line shown on hover/focus (e.g. genres). */
-  meta?: string
-  quickAction?: PosterQuickAction
   posterUrl?: string | null
   kind?: 'anime' | 'series' | 'movie'
   badge?: string
@@ -80,8 +45,6 @@ export interface PosterCardProps {
 export function PosterCard({
   title,
   subtitle,
-  meta,
-  quickAction,
   posterUrl,
   kind,
   badge,
@@ -124,35 +87,15 @@ export function PosterCard({
       <div className="poster-grain" />
       <div className="poster-wm">{title[0]}</div>
       <div className="poster-shade" />
-      {kind && <div className={'poster-kind ' + kind}>{KIND_LABEL[kind]}</div>}
+      {kind === 'anime' && <div className="poster-kind anime">ANIME</div>}
       {badge && (
         <div className="poster-top" style={{ justifyContent: 'flex-end' }}>
           <div className="poster-rating">{badge}</div>
         </div>
       )}
-      <div className="poster-open" aria-hidden="true">
-        <Icon name="play" w={20} />
-        <span>Öffnen</span>
-      </div>
-      {quickAction && (
-        <span
-          role="button"
-          aria-label={quickAction.label}
-          title={quickAction.label}
-          className="poster-quick"
-          onClick={(e) => {
-            e.preventDefault()
-            e.stopPropagation()
-            quickAction.onSelect()
-          }}
-        >
-          <Icon name={quickAction.icon} w={18} />
-        </span>
-      )}
       <div className="poster-info">
         <div className="poster-name">{title}</div>
         {subtitle && <div className="poster-sub">{subtitle}</div>}
-        {meta && <div className="poster-meta">{meta}</div>}
         {progress !== undefined && (
           <div className="cw-bar" style={{ marginTop: 8 }}>
             <i style={{ width: `${Math.round(progress * 100)}%` }} />

@@ -36,46 +36,26 @@
   }
 }
 
-.catalog-controls {
-  background: var(--bg);
-  z-index: 5;
+/* Netflix-TV-app-style treatment: fewer, larger tiles with bolder type and a
+   stronger focus glow for 10-foot viewing. Rescoped on .grid-page rather than
+   redeclared on :root so it only affects this page's own PosterCards —
+   WatchlistPage reuses these same .grid/.grid-head class names and must NOT
+   pick up TV sizing meant for the catalog grid. */
+html[data-tv='true'] .grid-page {
+  --card-w: clamp(220px, 16vw, 280px);
+  --gutter-x: clamp(48px, 5vw, 80px);
+  --grid-h1-size: clamp(42px, 4.5vw, 58px);
 }
-.catalog-controls .filters {
-  align-items: center;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-block: 14px;
+html[data-tv='true'] .grid-page .grid {
+  gap: 34px 28px;
 }
-.catalog-controls .filters > * {
-  white-space: nowrap;
-  flex: none;
+html[data-tv='true'] .grid-page .poster.is-foc {
+  transform: scale(1.1);
+  box-shadow: 0 0 0 4px var(--accent), 0 30px 70px rgba(0, 0, 0, 0.7);
 }
-.catalog-controls .filter.is-foc {
-  box-shadow: var(--focus-shadow);
-  transform: scale(var(--focus-scale));
+html[data-tv='true'] .grid-page .grid-eyebrow {
+  font-size: 17px;
 }
-.catalog-controls .filter.on.is-foc {
-  box-shadow:
-    0 0 0 3px #fff,
-    var(--focus-shadow);
-}
-html[data-form='pc'] .catalog-controls {
-  position: sticky;
-  top: 0;
-  display: grid;
-  grid-template-columns: 1fr auto;
-}
-html[data-form='pc'] .catalog-controls .filters {
-  min-width: 0;
-  padding-block: 10px;
-}
-html[data-form='pc'] .catalog-controls .filters:nth-child(3):last-child {
-  grid-column: 1/-1;
-}
-html[data-form='tv'] .grid-page .grid {
-  gap: 28px;
-}
-html[data-form='tv'] .catalog-controls {
-  font-size: var(--tv-body);
+html[data-tv='true'] .grid-page .grid-sub {
+  font-size: 19px;
 }

@@ -1,104 +1,35 @@
-.home-page {
-  height: 100%;
+.home-greet {
+  padding: 40px var(--gutter-x) 2px;
   display: flex;
-  flex-direction: column;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
 }
-.home-page .scroller {
-  min-height: 0;
-  flex: 1;
+.home-greet h1 {
+  font-size: var(--grid-h1-size);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  margin: 0 0 8px;
+  color: var(--text);
 }
-.home-intro {
-  display: flex;
-  gap: 20px;
-  padding: 24px var(--gutter-x) 12px;
-}
-.home-feature,
-.home-new {
-  background: var(--panel);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-.home-feature {
-  position: relative;
-  flex: 1;
-  display: flex;
-  align-items: end;
-  min-height: 290px;
-  padding: 32px;
-}
-.home-feature img {
-  position: absolute;
-  inset: 0 0 0 auto;
-  width: 70%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center 30%;
-  mask-image: linear-gradient(to right, transparent, #000);
-}
-.home-feature div {
-  position: relative;
-  max-width: 80%;
-  text-shadow: 0 2px 8px var(--panel);
-}
-.home-feature strong {
-  color: var(--accent);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-.home-feature h1 {
-  font-size: clamp(28px, 3vw, 60px);
-  line-height: 1.07;
-  margin: 12px 0;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.home-feature p {
+.home-greet p {
+  color: var(--muted);
+  font-size: 18px;
   margin: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-weight: 500;
 }
-.home-new {
-  width: 30%;
-  padding: 18px;
-}
-.home-new h2 {
-  margin: 0 0 10px;
-  font-size: 19px;
-}
-.home-new button {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  height: 56px;
-  padding: 6px;
-  border-radius: var(--radius-sm);
+.home-greet .clock {
+  text-align: right;
+  color: var(--muted-2);
   font-weight: 600;
+  font-size: 15px;
+  line-height: 1.5;
+  flex: 0 0 auto;
 }
-.home-new img {
-  height: 100%;
-  aspect-ratio: 3/4;
-  object-fit: cover;
-  border-radius: 5px;
-}
-.home-new span {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.home-new button:hover {
-  background: var(--panel-2);
-}
-.home-new button.is-foc {
-  box-shadow: var(--focus-shadow);
-  transform: scale(var(--focus-scale));
-}
-html[data-form='tv'] .home-feature {
-  min-height: 0;
-  height: 30vh;
-  font-size: var(--tv-body);
-  align-items: center;
+.home-greet .clock b {
+  display: block;
+  color: var(--text);
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
 }

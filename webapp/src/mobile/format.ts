@@ -38,18 +38,3 @@ export function formatTime(seconds?: number | null): string {
   const ss = String(s % 60).padStart(2, '0')
   return s >= 3600 ? `${Math.floor(s / 3600)}:${mm}:${ss}` : `${Math.floor(s / 60)}:${ss}`
 }
-
-/** "noch 14 Min." for a continue-watching card; null when unknown. */
-export function remainingLabel(position?: number | null, duration?: number | null): string | null {
-  const d = duration ?? 0
-  if (!(d > 0)) return null
-  const left = Math.max(0, d - (position ?? 0))
-  const min = Math.max(1, Math.round(left / 60))
-  return `noch ${min} Min.`
-}
-
-/** Highlights the first case-insensitive match of `q` in `text` (for search hits). */
-export function splitMatch(text: string, q: string): [string, string, string] {
-  const i = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1
-  return i < 0 ? [text, '', ''] : [text.slice(0, i), text.slice(i, i + q.length), text.slice(i + q.length)]
-}

@@ -1,5 +1,3 @@
-/* Wer schaut? — mockups "Profilauswahl": big avatars, ring + glow + larger
-   name on focus, plus a text cue ("▶ Starten") so focus is never colour only. */
 .profile-select {
   position: absolute;
   inset: 0;
@@ -7,193 +5,61 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 28px;
-  padding: var(--tv-safe-y, 24px) var(--tv-safe-x, 24px);
-  overflow-y: auto;
-  background: radial-gradient(60% 55% at 50% 38%, #2a1d15, var(--bg) 70%);
-}
-
-.profile-select__title {
-  margin: 0;
-  font-size: 40px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-}
-
-.profile-select__hint {
-  margin: 0;
-  color: var(--muted);
-  font-size: 16px;
-  text-align: center;
+  gap: 24px;
+  background: var(--bg);
 }
 
 .profile-select__grid {
   display: flex;
-  gap: 28px 36px;
+  gap: 24px;
   flex-wrap: wrap;
   justify-content: center;
-  max-width: 1100px;
-  padding: 24px 16px;
+  max-width: 700px;
 }
 
 .profile-avatar {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
-  width: 140px;
+  gap: 10px;
   background: none;
   border: none;
-  color: inherit;
-  position: relative;
 }
 
 .profile-avatar__circle {
-  --avatar: 112px;
-  width: var(--avatar);
-  height: var(--avatar);
+  width: 88px;
+  height: 88px;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  position: relative;
-  font-size: calc(var(--avatar) * 0.4);
+  font-size: 32px;
   font-weight: 800;
   color: #fff;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
-.profile-avatar__name {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--muted);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.profile-avatar__cta {
-  position: absolute;
-  bottom: -30px;
-  font-size: 15px;
-  font-weight: 800;
-  color: var(--accent);
-  white-space: nowrap;
-}
-
-.profile-avatar__edit {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 38%;
-  height: 38%;
-  border-radius: 50%;
-  background: var(--panel-3);
-  border: 2px solid var(--bg);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: calc(var(--avatar) * 0.2);
-  color: var(--text);
-}
-
-.profile-avatar:hover .profile-avatar__name,
-.profile-avatar.is-foc .profile-avatar__name {
-  color: #fff;
-  font-weight: 800;
-}
-
 .profile-avatar.is-foc .profile-avatar__circle {
-  transform: scale(var(--focus-scale));
-  box-shadow: var(--focus-shadow);
+  transform: scale(1.08);
+  box-shadow: var(--glow);
 }
 
-.profile-select__manage {
-  margin-top: 26px;
-  min-height: 44px;
-}
-
-/* ---- TV: 200px avatars, 32px names ---- */
-html[data-form='tv'] .profile-select__title {
-  font-size: 84px;
-}
-html[data-form='tv'] .profile-select__hint {
-  font-size: var(--tv-body);
-}
-html[data-form='tv'] .profile-select__grid {
-  gap: 40px 70px;
-  max-width: 1500px;
-}
-html[data-form='tv'] .profile-avatar {
-  width: 230px;
-  gap: 22px;
-}
-html[data-form='tv'] .profile-avatar__circle {
-  --avatar: 200px;
-}
-html[data-form='tv'] .profile-avatar__name {
-  font-size: 32px;
-}
-html[data-form='tv'] .profile-avatar.is-foc .profile-avatar__name {
-  font-size: 36px;
-}
-html[data-form='tv'] .profile-avatar__cta {
-  font-size: var(--tv-min);
-  bottom: -40px;
-}
-html[data-form='tv'] .profile-select__manage {
-  margin-top: 40px;
-}
-
-/* ---- phone: 2–3 per row, big tap targets ---- */
-html[data-form='phone'] .profile-select__title {
-  font-size: 30px;
-}
-html[data-form='phone'] .profile-select__grid {
-  gap: 20px 12px;
-}
-html[data-form='phone'] .profile-avatar {
-  width: 104px;
-  min-height: 44px;
-}
-html[data-form='phone'] .profile-avatar__circle {
-  --avatar: 88px;
-}
-
-/* ---- edit dialog ---- */
 .profile-edit {
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-.profile-edit__label {
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--muted-2);
-  margin-bottom: -8px;
-}
-
 .profile-edit__swatches {
   display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .profile-edit__swatch {
-  width: 44px;
-  height: 44px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
-  border: 3px solid transparent;
-  color: #fff;
-  font-weight: 800;
-  font-size: 18px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  border: 2px solid transparent;
 }
 
 .profile-edit__swatch--active {
@@ -203,17 +69,4 @@ html[data-form='phone'] .profile-avatar__circle {
 .profile-edit__actions {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
-}
-
-.profile-edit__actions .btn:disabled {
-  opacity: 0.45;
-}
-
-html[data-form='tv'] .profile-edit__swatch {
-  width: 64px;
-  height: 64px;
-}
-html[data-form='tv'] .profile-edit__label {
-  font-size: var(--tv-min);
 }

@@ -9,8 +9,6 @@ export interface SeasonTabsProps {
    * as a small dot on that pill regardless of which tab is active, so it
    * stays visible as "your current season" even after switching tabs. */
   currentSeasonNumber?: number
-  /** "28 Folgen · 23 gesehen" for the active season. */
-  summary?: string
 }
 
 function SeasonPill({
@@ -30,7 +28,6 @@ function SeasonPill({
   return (
     <button
       type="button"
-      aria-pressed={active}
       className={'season-pill' + (active ? ' on' : '') + (isFocused ? ' is-foc' : '')}
       onMouseEnter={onHover}
       onClick={onSelect}
@@ -41,22 +38,19 @@ function SeasonPill({
   )
 }
 
-export function SeasonTabs({ seasons, active, onSelect, currentSeasonNumber, summary }: SeasonTabsProps) {
+export function SeasonTabs({ seasons, active, onSelect, currentSeasonNumber }: SeasonTabsProps) {
   return (
     <div className="season-bar row-anchor" data-row="1">
-      <div className="season-pills" role="group" aria-label="Staffeln">
-        {seasons.map((season, i) => (
-          <SeasonPill
-            key={season.url}
-            season={season}
-            active={active === i}
-            isCurrent={season.season_number === currentSeasonNumber}
-            col={i}
-            onSelect={() => onSelect(i)}
-          />
-        ))}
-      </div>
-      {summary && <span className="season-summary">{summary}</span>}
+      {seasons.map((season, i) => (
+        <SeasonPill
+          key={season.url}
+          season={season}
+          active={active === i}
+          isCurrent={season.season_number === currentSeasonNumber}
+          col={i}
+          onSelect={() => onSelect(i)}
+        />
+      ))}
     </div>
   )
 }

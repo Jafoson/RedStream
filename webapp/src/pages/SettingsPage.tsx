@@ -1,8 +1,8 @@
-// Grouped, dense settings (mockups/tv|pc|phone "Einstellungen"): every option
-// is one big row inside a group panel — title + description left, control
-// right (switch with An/Aus text, segmented choice, or action button). Rows
-// are the D-pad's vertical stops; segments / switches also work by mouse/touch.
-import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+// Only the sections relevant to this web build — "Speicher" (storage usage)
+// and "Verbindung" (revoke device access). The native-only "Server"/"Updates"
+// sections from app/lib/screens/settings_screen.dart don't apply here: this
+// app is always same-origin and has no self-update mechanism.
+import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { getStorageStats } from '../api/library'
@@ -11,80 +11,32 @@ import { getScreenName, isScreenEnabled, setScreenEnabled, setScreenName } from 
 import { useAuth } from '../context/AuthContext'
 import { useFocusEngine, useRegisterNav } from '../tv/FocusEngine'
 import { useAutoScrollRow } from '../tv/alignRow'
-import { getTvOverride, setTvOverride, detectTvFromUA, subscribeTv, type TvOverride } from '../tv/detectTv'
+import { useIsTv } from '../tv/useIsTv'
+import { getTvOverride, setTvOverride, detectTvFromUA } from '../tv/detectTv'
 import { isPhoneDevice, setViewOverride } from '../mobile/view'
 import './SettingsPage.css'
-
-const REDUCE_MOTION_KEY = 'rstv_reduce_motion'
-
-function isReduceMotion(): boolean {
-  try {
-    return localStorage.getItem(REDUCE_MOTION_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-
-function applyReduceMotion(on: boolean) {
-  if (on) document.documentElement.dataset.reduceMotion = '1'
-  else delete document.documentElement.dataset.reduceMotion
-}
-
-// Applied at import time (App imports this page eagerly) so the preference
-// is active from the first screen on, not only after Settings was opened.
-applyReduceMotion(isReduceMotion())
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 GB'
   const gb = bytes / 1024 ** 3
-  if (gb >= 1024) return `${(gb / 1024).toFixed(2)} TB`
   return gb >= 1 ? `${gb.toFixed(1)} GB` : `${(bytes / 1024 ** 2).toFixed(0)} MB`
 }
 
-const TV_MODES: { value: TvOverride; label: string }[] = [
-  { value: null, label: 'Automatisch' },
-  { value: 'on', label: 'An' },
-  { value: 'off', label: 'Aus' },
-]
-
-// Automatisch -> An -> Aus -> Automatisch (what Enter on the row does).
+// Auto -> An -> Aus -> Auto, one button rather than two separate on/off
+// buttons — matches the codebase's existing single-toggle idiom (watchlist/
+// autosync buttons in HeroSection.tsx) more closely than adding a new
+// two-button control just for this.
 function cycleTvOverride() {
   const current = getTvOverride()
-  setTvOverride(current === null ? 'on' : current === 'on' ? 'off' : null)
+  const next = current === null ? 'on' : current === 'on' ? 'off' : null
+  setTvOverride(next)
 }
 
-function tvModeHint(): string {
+function tvModeLabel(): string {
   const override = getTvOverride()
-  if (override === 'on') return 'Manuell aktiviert.'
-  if (override === 'off') return 'Manuell deaktiviert.'
-  return detectTvFromUA(navigator.userAgent)
-    ? 'Dieses Gerät wurde automatisch als Fernseher erkannt.'
-    : 'Dieses Gerät wurde nicht als Fernseher erkannt.'
-}
-
-function Group({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="settings-block">
-      <div className="section-head">
-        <div className="section-title">
-          <span className="bar" />
-          {title}
-        </div>
-      </div>
-      <div className="panel settings-group">{children}</div>
-    </section>
-  )
-}
-
-function Switch({ on }: { on: boolean }) {
-  return (
-    <span className="sw" aria-hidden="true">
-      <span className="sw__label">{on ? 'An' : 'Aus'}</span>
-      <span className={'sw__track' + (on ? ' on' : '')}>
-        <span className="sw__knob" />
-      </span>
-    </span>
-  )
+  if (override === 'on') return 'Manuell aktiviert'
+  if (override === 'off') return 'Manuell deaktiviert'
+  return detectTvFromUA(navigator.userAgent) ? 'Automatisch erkannt' : 'Automatisch (nicht erkannt)'
 }
 
 export function SettingsPage() {
@@ -92,70 +44,49 @@ export function SettingsPage() {
   const navigate = useNavigate()
   const { focus, setFocus } = useFocusEngine()
   const scrollerRef = useRef<HTMLDivElement>(null)
-  const { data, isError } = useQuery({ queryKey: ['storage-stats'], queryFn: getStorageStats })
-  // Re-renders whenever the TV override changes (also from the segments below).
-  const tvOverride = useSyncExternalStore(subscribeTv, getTvOverride)
+  const { data } = useQuery({ queryKey: ['storage-stats'], queryFn: getStorageStats })
+  const isTv = useIsTv()
   const [directStream, setDirectStream] = useState(isDirectStreamEnabled)
-  const [reduceMotion, setReduceMotion] = useState(isReduceMotion)
+
   const [screenOn, setScreenOn] = useState(isScreenEnabled)
   const [screenName, setScreenNameState] = useState(getScreenName)
   const nameInputRef = useRef<HTMLInputElement>(null)
-  // Only on a phone that was switched to this (TV) layout: the way back.
-  const [phone] = useState(isPhoneDevice)
 
   const toggleScreen = () =>
     setScreenOn((on) => {
       setScreenEnabled(!on)
       return !on
     })
+
   const toggleDirectStream = () =>
     setDirectStream((on) => {
       setDirectStreamEnabled(!on)
       return !on
     })
-  const toggleReduceMotion = () =>
-    setReduceMotion((on) => {
-      try {
-        localStorage.setItem(REDUCE_MOTION_KEY, on ? '0' : '1')
-      } catch {
-        // not persisted (private mode) — still applied for this session
-      }
-      applyReduceMotion(!on)
-      return !on
-    })
 
-  // Visual order == D-pad order; indices are derived from this list so a
-  // conditional row (phone) can never leave a gap.
-  const rows: { key: string; run: () => void }[] = [
-    { key: 'tv', run: cycleTvOverride },
-    ...(phone ? [{ key: 'phone', run: () => setViewOverride(null) }] : []),
-    { key: 'motion', run: toggleReduceMotion },
-    { key: 'stream', run: toggleDirectStream },
-    { key: 'screen', run: toggleScreen },
-    { key: 'name', run: () => nameInputRef.current?.focus() },
-    { key: 'revoke', run: logout },
-    { key: 'admin', run: () => navigate('/verwaltung') },
-  ]
-  const idx = (key: string) => rows.findIndex((r) => r.key === key)
+  // Only on a phone that was switched to this (TV) layout: the way back.
+  const [phone] = useState(isPhoneDevice)
 
   useRegisterNav(
-    rows.map(() => 1),
-    (row) => rows[row]?.run(),
-    [phone],
+    phone ? [1, 1, 1, 1, 1, 1, 1] : [1, 1, 1, 1, 1, 1],
+    (row) => {
+      if (row === 0) cycleTvOverride()
+      else if (row === 1) toggleDirectStream()
+      else if (row === 2) toggleScreen()
+      else if (row === 3) nameInputRef.current?.focus()
+      else if (row === 4) logout()
+      else if (row === 5) navigate('/verwaltung')
+      else if (row === 6) setViewOverride(null)
+    },
+    [],
   )
   useAutoScrollRow(scrollerRef)
-
-  function rowProps(key: string) {
-    const i = idx(key)
-    const focused = focus.region === 'content' && focus.row === i
-    return {
-      className: 'srow row-anchor' + (focused ? ' is-foc' : ''),
-      'data-row': i,
-      onMouseEnter: (e: { clientX: number; clientY: number }) => setFocus({ region: 'content', row: i, col: 0 }, e),
-    }
-  }
-
-  const modeOf = (v: TvOverride) => (v === tvOverride ? ' on' : '')
+  const tvToggleFocused = focus.region === 'content' && focus.row === 0
+  const streamFocused = focus.region === 'content' && focus.row === 1
+  const screenFocused = focus.region === 'content' && focus.row === 2
+  const nameFocused = focus.region === 'content' && focus.row === 3
+  const revokeFocused = focus.region === 'content' && focus.row === 4
+  const adminFocused = focus.region === 'content' && focus.row === 5
 
   return (
     <div className="scroller" ref={scrollerRef}>
@@ -164,165 +95,167 @@ export function SettingsPage() {
         <h1 className="grid-h1">Einstellungen</h1>
       </div>
 
-      <Group title="Speicher">
-        {(data?.roots ?? []).map((root) => {
-          const used = Math.max(root.disk_used_bytes, root.downloads_bytes)
-          const total = Math.max(root.disk_total_bytes, used, 1)
-          const other = Math.max(used - root.downloads_bytes, 0)
-          return (
-            <div key={root.label + root.path} className="storage">
-              <div className="storage__head">
-                <span className="storage__name">{root.label}</span>
-                <span className="storage__path">{root.path}</span>
-                <span className="storage__free">Frei {formatBytes(root.disk_free_bytes)}</span>
-              </div>
-              <div
-                className="storage__bar"
-                role="img"
-                aria-label={`RedStream ${formatBytes(root.downloads_bytes)}, Sonstiges ${formatBytes(other)}, frei ${formatBytes(root.disk_free_bytes)}`}
-              >
-                <span className="storage__seg storage__seg--rs" style={{ width: `${(root.downloads_bytes / total) * 100}%` }} />
-                <span className="storage__seg storage__seg--other" style={{ width: `${(other / total) * 100}%` }} />
-              </div>
-              <div className="storage__legend">
-                <span>
-                  <i className="dot dot--rs" /> RedStream {formatBytes(root.downloads_bytes)}
-                </span>
-                <span>
-                  <i className="dot dot--other" /> Sonstiges {formatBytes(other)}
-                </span>
-                <span className="storage__total">Gesamt {formatBytes(root.disk_total_bytes)}</span>
-              </div>
-            </div>
-          )
-        })}
-        {!data && !isError && <div className="settings-note">Speicher wird ermittelt …</div>}
-        {isError && <div className="settings-note">Speicherangaben konnten nicht geladen werden.</div>}
-        {data && (data.roots?.length ?? 0) > 1 && (
-          <div className="storage__sum">Alle Downloads zusammen: {formatBytes(data.total_downloads_bytes)}</div>
-        )}
-      </Group>
-
-      <Group title="Anzeige">
-        <div {...rowProps('tv')} onClick={cycleTvOverride}>
-          <div className="srow__tx">
-            <h4>TV-Modus</h4>
-            <p>
-              Größere Kacheln, weniger Spalten und D-Pad-Navigation für den Fernseher. {tvModeHint()}
-            </p>
-          </div>
-          <div className="seg" role="radiogroup" aria-label="TV-Modus">
-            {TV_MODES.map((m) => (
-              <button
-                key={m.label}
-                type="button"
-                role="radio"
-                aria-checked={m.value === tvOverride}
-                className={'seg__opt' + modeOf(m.value)}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setTvOverride(m.value)
-                }}
-              >
-                {m.label}
-              </button>
-            ))}
+      <section className="settings-block">
+        <div className="section-head">
+          <div className="section-title">
+            <span className="bar" />
+            Speicher
           </div>
         </div>
-        {phone && (
-          <div {...rowProps('phone')} onClick={() => setViewOverride(null)}>
-            <div className="srow__tx">
-              <h4>Handy-Ansicht</h4>
-              <p>Zurück zur Oberfläche für Smartphones mit Tabs unten.</p>
+        <div className="panel settings-section">
+          {data?.roots.map((root) => (
+            <div key={root.label} className="storage-banner__row">
+              <span className="text-body-md">{root.label}</span>
+              <span className="text-body-md">
+                RedStream: {formatBytes(root.downloads_bytes)} · frei {formatBytes(root.disk_free_bytes)}
+              </span>
             </div>
-            <button type="button" className="btn btn-ghost" tabIndex={-1}>
+          ))}
+        </div>
+      </section>
+
+      <section className="settings-block">
+        <div className="section-head">
+          <div className="section-title">
+            <span className="bar" />
+            Anzeige
+          </div>
+        </div>
+        <div className="panel settings-section">
+          <p className="text-body-md settings-section__hint">
+            TV-Modus zeigt die Serien/Anime/Filme-Übersicht mit größeren Kacheln und
+            weniger Spalten, optimiert für den Fernseher aus ein paar Metern Entfernung.
+          </p>
+          <button
+            type="button"
+            className={'btn btn-ghost row-anchor' + (isTv ? ' on' : '') + (tvToggleFocused ? ' is-foc' : '')}
+            data-row="0"
+            onMouseEnter={(e) => setFocus({ region: 'content', row: 0, col: 0 }, e)}
+            onClick={cycleTvOverride}
+          >
+            TV-Modus: {isTv ? 'An' : 'Aus'} ({tvModeLabel()})
+          </button>
+          {phone && (
+            <button
+              type="button"
+              className={'btn btn-ghost row-anchor' + (focus.region === 'content' && focus.row === 6 ? ' is-foc' : '')}
+              data-row="6"
+              onClick={() => setViewOverride(null)}
+            >
               Zur Handy-Ansicht wechseln
             </button>
-          </div>
-        )}
-        <div {...rowProps('motion')} onClick={toggleReduceMotion} role="switch" aria-checked={reduceMotion}>
-          <div className="srow__tx">
-            <h4>
-              Bewegung reduzieren <span className="badge-s">Vorschlag</span>
-            </h4>
-            <p>Schaltet Zoom- und Übergangsanimationen aus; der Fokusrahmen bleibt sichtbar.</p>
-          </div>
-          <Switch on={reduceMotion} />
+          )}
         </div>
-      </Group>
+      </section>
 
-      <Group title="Wiedergabe">
-        <div {...rowProps('stream')} onClick={toggleDirectStream} role="switch" aria-checked={directStream}>
-          <div className="srow__tx">
-            <h4>Direkt streamen</h4>
-            <p>
-              Noch nicht heruntergeladene Folgen starten sofort und werden direkt vom Anbieter gestreamt. Klappt das
-              bei einer Folge nicht, wird sie wie bisher heruntergeladen.
-            </p>
+      <section className="settings-block">
+        <div className="section-head">
+          <div className="section-title">
+            <span className="bar" />
+            Wiedergabe
           </div>
-          <Switch on={directStream} />
         </div>
-      </Group>
+        <div className="panel settings-section">
+          <p className="text-body-md settings-section__hint">
+            Noch nicht heruntergeladene Folgen starten sofort und werden direkt vom Anbieter gestreamt,
+            statt erst komplett heruntergeladen zu werden. Klappt das bei einer Folge nicht, wird sie
+            wie bisher heruntergeladen.
+          </p>
+          <button
+            type="button"
+            className={'btn btn-ghost row-anchor' + (directStream ? ' on' : '') + (streamFocused ? ' is-foc' : '')}
+            data-row="1"
+            onMouseEnter={(e) => setFocus({ region: 'content', row: 1, col: 0 }, e)}
+            onClick={toggleDirectStream}
+          >
+            Direkt streamen: {directStream ? 'An' : 'Aus'}
+          </button>
+        </div>
+      </section>
 
-      <Group title="Verbindung">
-        <div {...rowProps('screen')} onClick={toggleScreen} role="switch" aria-checked={screenOn}>
-          <div className="srow__tx">
-            <h4>Als Bildschirm verfügbar</h4>
-            <p>
-              Dieser Browser erscheint in der RedStream-App unter „Auf TV abspielen“; die App kann hier Folgen
-              starten, pausieren und spulen.
-            </p>
+      <section className="settings-block">
+        <div className="section-head">
+          <div className="section-title">
+            <span className="bar" />
+            Bildschirm
           </div>
-          <Switch on={screenOn} />
         </div>
-        <label {...rowProps('name')}>
-          <div className="srow__tx">
-            <h4>Name in der App</h4>
-            <p>So heißt dieser Bildschirm in der Cast-Liste.</p>
+        <div className="panel settings-section">
+          <p className="text-body-md settings-section__hint">
+            Ist das an, taucht dieser Browser in der RedStream-App unter „Auf TV abspielen“ auf und
+            die App kann hier Folgen starten, pausieren und spulen.
+          </p>
+          <button
+            type="button"
+            className={'btn btn-ghost row-anchor' + (screenOn ? ' on' : '') + (screenFocused ? ' is-foc' : '')}
+            data-row="2"
+            onMouseEnter={(e) => setFocus({ region: 'content', row: 2, col: 0 }, e)}
+            onClick={toggleScreen}
+          >
+            Als Bildschirm verfügbar: {screenOn ? 'An' : 'Aus'}
+          </button>
+          <label className="settings-field row-anchor" data-row="3">
+            <span className="text-body-md">Name in der App</span>
+            <input
+              ref={nameInputRef}
+              className={'text-input' + (nameFocused ? ' is-foc' : '')}
+              value={screenName}
+              maxLength={60}
+              placeholder="z. B. TV Wohnzimmer"
+              onMouseEnter={(e) => setFocus({ region: 'content', row: 3, col: 0 }, e)}
+              onChange={(e) => setScreenNameState(e.target.value)}
+              onBlur={() => {
+                setScreenName(screenName)
+                setScreenNameState(getScreenName())
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+              }}
+            />
+          </label>
+        </div>
+      </section>
+
+      <section className="settings-block">
+        <div className="section-head">
+          <div className="section-title">
+            <span className="bar" />
+            Verbindung
           </div>
-          <input
-            ref={nameInputRef}
-            className="text-input srow__input"
-            value={screenName}
-            maxLength={60}
-            placeholder="z. B. TV Wohnzimmer"
-            aria-label="Name in der App"
-            onChange={(e) => setScreenNameState(e.target.value)}
-            onBlur={() => {
-              setScreenName(screenName)
-              setScreenNameState(getScreenName())
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur()
-            }}
-          />
-        </label>
-        <div {...rowProps('revoke')} onClick={logout}>
-          <div className="srow__tx">
-            <h4>Zugriff widerrufen</h4>
-            <p>Dieser Browser ist über die Geräte-Freigabe verbunden. Danach muss er am Server neu bestätigt werden.</p>
-          </div>
-          <button type="button" className="btn btn-danger" tabIndex={-1}>
+        </div>
+        <div className="panel settings-section">
+          <p className="text-body-md settings-section__hint">
+            Dieser Browser ist über die Geräte-Freigabe mit dem Server verbunden.
+          </p>
+          <button type="button" className={'filter row-anchor' + (revokeFocused ? ' is-foc' : '')} data-row="4" onClick={logout}>
             Zugriff widerrufen
           </button>
         </div>
-      </Group>
+      </section>
 
-      <Group title="Verwaltung">
-        <div {...rowProps('admin')} onClick={() => navigate('/verwaltung')}>
-          <div className="srow__tx">
-            <h4>Admin-Bereich</h4>
-            <p>
-              Geräte freigeben oder sperren, Downloads und Bibliothek verwalten und den Verlauf aller Profile
-              ansehen. Braucht eine zusätzliche Freigabe im Server-Terminal.
-            </p>
+      <section className="settings-block">
+        <div className="section-head">
+          <div className="section-title">
+            <span className="bar" />
+            Verwaltung
           </div>
-          <button type="button" className="btn btn-ghost" tabIndex={-1}>
-            Öffnen
+        </div>
+        <div className="panel settings-section">
+          <p className="text-body-md settings-section__hint">
+            Geräte freigeben oder sperren und den Verlauf aller Profile ansehen. Braucht eine
+            zusätzliche Freigabe im Server-Terminal.
+          </p>
+          <button
+            type="button"
+            className={'filter row-anchor' + (adminFocused ? ' is-foc' : '')}
+            data-row="5"
+            onMouseEnter={(e) => setFocus({ region: 'content', row: 5, col: 0 }, e)}
+            onClick={() => navigate('/verwaltung')}
+          >
+            Admin-Bereich öffnen
           </button>
         </div>
-      </Group>
-      <div style={{ height: 40 }} />
+      </section>
     </div>
   )
 }

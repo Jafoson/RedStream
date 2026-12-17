@@ -33,12 +33,11 @@ import {
   setAdminToken,
 } from '../api/admin'
 import { ApiError } from '../api/client'
-import { getQueue } from '../api/queue'
+import { useBackHandler, useRegisterNav } from '../tv/FocusEngine'
 import { Icon } from '../components/layout/icons'
 import { errorText, formatTime } from './admin/format'
 import { DownloadsTab } from './admin/DownloadsTab'
 import { LibraryTab } from './admin/LibraryTab'
-import { AdminKeys, CopyCmd, Kpi, KpiRow, SortControl } from './admin/ui'
 import './AdminPage.css'
 
 const POLL_INTERVAL_MS = 3000
@@ -143,7 +142,7 @@ function GateScreen({ state, code, onRequest }: { state: GateState; code: string
           <Icon name="settings" w={26} />
         </div>
         <h1 className="text-title-lg">Admin-Bereich</h1>
-        {(state === 'checking' || state === 'requesting') && <div className="spinner" role="status" aria-label="Lädt" />}
+        {(state === 'checking' || state === 'requesting') && <div className="spinner" />}
         {state === 'idle' && (
           <>
             <p className="text-body-lg admin-muted">
@@ -156,22 +155,15 @@ function GateScreen({ state, code, onRequest }: { state: GateState; code: string
         )}
         {state === 'pending' && (
           <>
-            <p className="text-body-lg admin-muted">
-              Warte auf Freigabe im Terminal. Admin-Anfragen lassen sich nie in der App bestätigen.
-            </p>
-            <div className="admin-gate__label">Bestätigungscode</div>
-            <div className="admin-gate__code" aria-label="Bestätigungscode">{code ?? '······'}</div>
-            <div className="admin-gate__cmds">
-              <CopyCmd command="aniworld --web-requests" label="Befehl zum Auflisten" />
-              <CopyCmd command="aniworld --web-approve <ID>" label="Befehl zum Freigeben" />
-            </div>
+            <div className="spinner" />
+            <p className="text-body-lg admin-muted">Warte auf Freigabe im Terminal. Bestätigungscode:</p>
+            <div className="admin-gate__code">{code ?? '······'}</div>
+            <pre className="admin-gate__cmd">
+              aniworld --web-requests{'\n'}aniworld --web-approve &lt;ID&gt;
+            </pre>
             <p className="text-body-md admin-muted">
               Gib nur die Anfrage vom Typ <b>admin</b> mit genau diesem Code frei.
             </p>
-            <div className="admin-gate__wait" role="status">
-              <span className="spinner admin-gate__spinner" />
-              Warte auf Freigabe …
-            </div>
           </>
         )}
         {state === 'denied' && (
@@ -302,59 +294,38 @@ function AccessTab({ onLocked }: { onLocked: () => void }) {
   const others = rows.filter((r) => r.status !== 'pending')
   const selectedRows = rows.filter((r) => selected.has(r.id))
   const count = (action: AccessAction) => selectedRows.filter((r) => canDo(r, action)).length
-  const approvedCount = rows.filter((r) => r.status === 'approved').length
-  const closedCount = rows.length - pending.length - approvedCount
-  const adminPending = pending.filter((r) => r.kind === 'admin').length
 
   const renderRow = (row: AccessRequestRow) => {
     const actionable = row.status === 'pending' || row.status === 'approved'
-    const terminalOnly = row.status === 'pending' && row.kind === 'admin'
     return (
       <div
         key={row.id}
-        className={
-          'adm-row adm-row--access' +
-          (row.status === 'pending' ? ' adm-row--pending' : '') +
-          (selected.has(row.id) ? ' adm-row--selected' : '')
-        }
+        className={'admin-row' + (row.status === 'pending' ? ' admin-row--pending' : '') + (selected.has(row.id) ? ' admin-row--selected' : '')}
       >
         <label className={'admin-check' + (actionable ? '' : ' admin-check--off')}>
-          <input
-            type="checkbox"
-            disabled={!actionable}
-            checked={selected.has(row.id)}
-            onChange={() => toggle(row.id)}
-            aria-label={`Anfrage #${row.id} auswählen`}
-          />
+          <input type="checkbox" disabled={!actionable} checked={selected.has(row.id)} onChange={() => toggle(row.id)} />
         </label>
-        <div className="adm-cell adm-cell--type">
-          <span className={'admin-badge admin-badge--' + row.kind}>{row.kind === 'admin' ? 'Admin' : 'Web-App'}</span>
-        </div>
-        <div className="adm-cell adm-cell--main" title={row.user_agent ?? ''}>
-          <span className="adm-cell__title">
-            {shortAgent(row.user_agent)}
+        <div className="admin-row__main">
+          <div className="admin-row__title">
+            <span className={'admin-badge admin-badge--' + row.kind}>{row.kind === 'admin' ? 'Admin' : 'Web-App'}</span>
+            <span className="admin-row__id">#{row.id}</span>
+            {row.code && <span className="admin-row__code">{row.code}</span>}
+            <span className={'admin-status admin-status--' + row.status}>{STATUS_LABEL[row.status] ?? row.status}</span>
             {row.id === currentId && <span className="admin-status admin-status--self">Diese Sitzung</span>}
-          </span>
-          <span className="adm-cell__sub">
-            #{row.id} · {row.ip_address || 'IP unbekannt'} · angefragt {formatTime(row.requested_at)}
+          </div>
+          <div className="admin-row__meta" title={row.user_agent ?? ''}>
+            {shortAgent(row.user_agent)} · {row.ip_address || 'IP unbekannt'} · angefragt {formatTime(row.requested_at)}
             {row.status === 'approved' && row.decided_at && <> · freigegeben {formatTime(row.decided_at)}</>}
-          </span>
+          </div>
         </div>
-        <div className="adm-cell adm-cell--code">{row.code ? <span className="admin-row__code">{row.code}</span> : <span className="adm-dash">—</span>}</div>
-        <div className="adm-cell adm-cell--status">
-          <span className={'admin-status admin-status--' + row.status}>{STATUS_LABEL[row.status] ?? row.status}</span>
-        </div>
-        <div className="adm-cell adm-cell--act">
+        <div className="admin-row__actions">
           {canDo(row, 'approve') && (
             <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => run([row], 'approve')}>
               Freigeben
             </button>
           )}
-          {terminalOnly && (
-            <span className="adm-terminal-only">
-              <span className="admin-hint">Freigabe nur im Terminal</span>
-              <CopyCmd command={`aniworld --web-approve ${row.id}`} label="Freigabe-Befehl" />
-            </span>
+          {row.status === 'pending' && row.kind === 'admin' && (
+            <span className="admin-hint">Freigabe nur im Terminal: <code>aniworld --web-approve {row.id}</code></span>
           )}
           {canDo(row, 'deny') && (
             <button type="button" className="filter btn-sm" disabled={busy} onClick={() => run([row], 'deny')}>
@@ -382,51 +353,30 @@ function AccessTab({ onLocked }: { onLocked: () => void }) {
             {title}
           </div>
           {ids.length > 0 && (
-            <button type="button" className="filter btn-sm adm-pc-only" onClick={() => selectAll(ids)}>
+            <button type="button" className="filter btn-sm" onClick={() => selectAll(ids)}>
               {allIn ? 'Auswahl aufheben' : 'Alle auswählen'}
             </button>
           )}
         </div>
-        <div className="adm-table adm-table--access">
-          {list.length > 0 && (
-            <div className="adm-thead" aria-hidden="true">
-              <span />
-              <span>Typ</span>
-              <span>Gerät</span>
-              <span>Code</span>
-              <span>Status</span>
-              <span>Aktionen</span>
-            </div>
-          )}
-          {list.length ? list.map(renderRow) : <div className="admin-empty">{empty}</div>}
-        </div>
+        <div className="admin-list">{list.length ? list.map(renderRow) : <div className="admin-empty">{empty}</div>}</div>
       </>
     )
   }
 
   return (
     <>
-      <KpiRow>
-        <Kpi label="Wartend" value={pending.length} sub={adminPending ? `${adminPending} Admin · nur Terminal` : 'Offene Anfragen'} tone="gold" />
-        <Kpi label="Freigegeben" value={approvedCount} sub="Aktive Geräte" tone="ok" />
-        <Kpi label="Abgelehnt / widerrufen" value={closedCount} sub="Kein Zugriff mehr" />
-      </KpiRow>
-      {message && (
-        <div className={'admin-message' + (message.error ? '' : ' admin-message--ok')} role="status">
-          {message.text}
-        </div>
-      )}
+      {message && <div className={'admin-message' + (message.error ? '' : ' admin-message--ok')}>{message.text}</div>}
       {selected.size > 0 && (
         <div className="admin-bulkbar">
           <span className="admin-bulkbar__count">{selected.size} ausgewählt</span>
           <button type="button" className="btn btn-primary btn-sm" disabled={busy || !count('approve')} onClick={() => run(selectedRows, 'approve')}>
-            Auswahl freigeben ({count('approve')})
+            Freigeben ({count('approve')})
           </button>
           <button type="button" className="filter btn-sm" disabled={busy || !count('deny')} onClick={() => run(selectedRows, 'deny')}>
             Ablehnen ({count('deny')})
           </button>
           <button type="button" className="filter btn-sm admin-danger" disabled={busy || !count('revoke')} onClick={() => run(selectedRows, 'revoke')}>
-            Auswahl widerrufen ({count('revoke')})
+            Widerrufen ({count('revoke')})
           </button>
           <button type="button" className="filter btn-sm" disabled={busy} onClick={() => setSelected(new Set())}>
             Auswahl aufheben
@@ -436,20 +386,8 @@ function AccessTab({ onLocked }: { onLocked: () => void }) {
           )}
         </div>
       )}
-      {section(`Offene Anfragen (${pending.length})`, pending, data ? 'Keine offenen Anfragen.' : 'Lädt …')}
-      {section(`Alle Geräte (${others.length})`, others, data ? 'Noch keine Geräte.' : 'Lädt …')}
-
-      <aside className="adm-note panel">
-        <div className="adm-note__title">Freigabe nur im Terminal</div>
-        <p className="adm-note__text">
-          Web-App-Geräte lassen sich hier freigeben, Admin-Anfragen niemals – sie werden beim Sammelfreigeben übersprungen. Der Code
-          erlaubt den Abgleich mit dem anfragenden Gerät.
-        </p>
-        <div className="adm-note__cmds">
-          <CopyCmd command="aniworld --web-requests" label="Befehl zum Auflisten" />
-          <CopyCmd command="aniworld --web-approve <id>" label="Befehl zum Freigeben" />
-        </div>
-      </aside>
+      {section(`Offene Anfragen (${pending.length})`, pending, 'Keine offenen Anfragen.')}
+      {section('Alle Geräte', others, 'Noch keine Geräte.')}
     </>
   )
 }
@@ -566,28 +504,15 @@ function HistoryTab({ onLocked }: { onLocked: () => void }) {
   const total = view === 'series' ? seriesTotal : entriesTotal
   const loading = view === 'series' ? seriesQuery.isLoading : episodesQuery.isLoading
 
-  const profileList = profiles.data?.profiles ?? []
-  const totalEntries = profileList.reduce((n, p) => n + p.entries, 0)
-  const totalCompleted = profileList.reduce((n, p) => n + p.completed, 0)
-
   return (
     <>
-      <KpiRow>
-        <Kpi label="Profile" value={profileList.length} sub="Mit Verlauf" />
-        <Kpi label="Einträge" value={totalEntries} sub="Folgen mit Fortschritt" />
-        <Kpi label="Gesehen" value={totalCompleted} sub="Komplett geschaut" tone="ok" />
-      </KpiRow>
-      {message && (
-        <div className="admin-message" role="alert">
-          {message}
-        </div>
-      )}
+      {message && <div className="admin-message">{message}</div>}
       <div className="admin-profiles">
-        <button type="button" className={'admin-profile' + (profileId === undefined ? ' on' : '')} aria-pressed={profileId === undefined} onClick={() => setProfileId(undefined)}>
+        <button type="button" className={'admin-profile' + (profileId === undefined ? ' on' : '')} onClick={() => setProfileId(undefined)}>
           <span className="admin-profile__name">Alle Profile</span>
         </button>
-        {profileList.map((p) => (
-          <button key={p.id} type="button" className={'admin-profile' + (profileId === p.id ? ' on' : '')} aria-pressed={profileId === p.id} onClick={() => setProfileId(p.id)}>
+        {profiles.data?.profiles.map((p) => (
+          <button key={p.id} type="button" className={'admin-profile' + (profileId === p.id ? ' on' : '')} onClick={() => setProfileId(p.id)}>
             <span className="admin-profile__avatar" style={{ background: p.avatar_color }}>
               {p.name.slice(0, 1).toUpperCase()}
             </span>
@@ -603,11 +528,11 @@ function HistoryTab({ onLocked }: { onLocked: () => void }) {
       </div>
 
       <div className="admin-toolbar">
-        <div className="admin-segment" role="group" aria-label="Ansicht">
-          <button type="button" className={'filter btn-sm' + (view === 'series' ? ' on' : '')} aria-pressed={view === 'series'} onClick={() => setView('series')}>
+        <div className="admin-segment">
+          <button type="button" className={'filter btn-sm' + (view === 'series' ? ' on' : '')} onClick={() => setView('series')}>
             Serien
           </button>
-          <button type="button" className={'filter btn-sm' + (view === 'episodes' ? ' on' : '')} aria-pressed={view === 'episodes'} onClick={() => setView('episodes')}>
+          <button type="button" className={'filter btn-sm' + (view === 'episodes' ? ' on' : '')} onClick={() => setView('episodes')}>
             Episoden
           </button>
         </div>
@@ -615,15 +540,25 @@ function HistoryTab({ onLocked }: { onLocked: () => void }) {
           className="text-input admin-search"
           type="search"
           placeholder="Serie oder Episode suchen…"
-          aria-label="Verlauf durchsuchen"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        {view === 'series' ? (
-          <SortControl value={seriesSort} options={SERIES_SORTS} onChange={setSeriesSort} />
-        ) : (
-          <SortControl value={episodeSort} options={EPISODE_SORTS} onChange={setEpisodeSort} />
-        )}
+        <label className="admin-sort">
+          <span>Sortieren</span>
+          {view === 'series' ? (
+            <select value={seriesSort} onChange={(e) => setSeriesSort(e.target.value as SeriesSort)}>
+              {SERIES_SORTS.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+          ) : (
+            <select value={episodeSort} onChange={(e) => setEpisodeSort(e.target.value as EpisodeSort)}>
+              {EPISODE_SORTS.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+          )}
+        </label>
       </div>
 
       {view === 'episodes' && seriesFilter && (
@@ -634,29 +569,29 @@ function HistoryTab({ onLocked }: { onLocked: () => void }) {
         </div>
       )}
 
-      <div className="adm-table adm-table--hist">
+      <div className="admin-list">
         {view === 'series' &&
           series.map((s) => {
             const pct = s.episodes ? Math.round((s.completed / s.episodes) * 100) : 0
             return (
-              <div key={`${s.profile_id}:${s.series_key}`} className="adm-row adm-row--hist">
-                <div className="adm-cell adm-cell--main">
-                  <span className="adm-cell__title">
+              <div key={`${s.profile_id}:${s.series_key}`} className="admin-row">
+                <div className="admin-row__main">
+                  <div className="admin-row__title">
                     <span className="admin-profile__dot" style={{ background: s.profile_color ?? 'var(--muted-2)' }} />
                     <span className="admin-row__profile">{s.profile_name ?? `Profil ${s.profile_id}`}</span>
                     <span className="admin-row__series">{s.series_title || s.series_key}</span>
                     <span className="admin-status admin-status--approved">{s.completed} / {s.episodes} gesehen</span>
-                  </span>
-                  <div className="admin-progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+                  </div>
+                  <div className="admin-progress">
                     <div className="admin-progress__bar" style={{ width: `${pct}%` }} />
                   </div>
-                  <span className="adm-cell__sub">
+                  <div className="admin-row__meta">
                     Neueste Folge {epLabel(s.latest_season, s.latest_episode)} · zuletzt geschaut{' '}
                     {epLabel(s.last_season, s.last_episode)}
                     {s.last_episode_title && <> „{s.last_episode_title}“</>} am {formatTime(s.last_watched)}
-                  </span>
+                  </div>
                 </div>
-                <div className="adm-cell adm-cell--act">
+                <div className="admin-row__actions">
                   {s.series_url && (
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => openSeries(s)}>
                       Folgen anzeigen
@@ -680,9 +615,9 @@ function HistoryTab({ onLocked }: { onLocked: () => void }) {
           entries.map((e) => {
             const pct = e.duration_seconds > 0 ? Math.min(100, (e.position_seconds / e.duration_seconds) * 100) : 0
             return (
-              <div key={e.id} className="adm-row adm-row--hist">
-                <div className="adm-cell adm-cell--main">
-                  <span className="adm-cell__title">
+              <div key={e.id} className="admin-row">
+                <div className="admin-row__main">
+                  <div className="admin-row__title">
                     <span className="admin-profile__dot" style={{ background: e.profile_color ?? 'var(--muted-2)' }} />
                     <span className="admin-row__profile">{e.profile_name ?? `Profil ${e.profile_id}`}</span>
                     <span className="admin-row__series">{e.series_title || e.episode_url}</span>
@@ -692,16 +627,16 @@ function HistoryTab({ onLocked }: { onLocked: () => void }) {
                     ) : (
                       <span className="admin-status admin-status--pending">{Math.round(pct)} %</span>
                     )}
-                  </span>
-                  {e.episode_title && <span className="adm-cell__sub">{e.episode_title}</span>}
-                  <div className="admin-progress" role="progressbar" aria-valuenow={Math.round(e.completed ? 100 : pct)} aria-valuemin={0} aria-valuemax={100}>
+                  </div>
+                  {e.episode_title && <div className="admin-row__meta">{e.episode_title}</div>}
+                  <div className="admin-progress">
                     <div className="admin-progress__bar" style={{ width: `${e.completed ? 100 : pct}%` }} />
                   </div>
-                  <span className="adm-cell__sub">
+                  <div className="admin-row__meta">
                     {formatDuration(e.position_seconds)} / {formatDuration(e.duration_seconds)} · {formatTime(e.updated_at)}
-                  </span>
+                  </div>
                 </div>
-                <div className="adm-cell adm-cell--act">
+                <div className="admin-row__actions">
                   <button type="button" className="filter btn-sm admin-danger" onClick={() => removeEntry(e)}>
                     Als ungesehen markieren
                   </button>
@@ -716,7 +651,6 @@ function HistoryTab({ onLocked }: { onLocked: () => void }) {
           })}
 
         {!loading && shown === 0 && <div className="admin-empty">Kein Verlauf gefunden.</div>}
-        {loading && shown === 0 && <div className="admin-empty">Lädt …</div>}
       </div>
       {shown < total && (
         <button type="button" className="btn btn-ghost admin-more" onClick={() => setLimit((l) => l + HISTORY_PAGE)}>
@@ -743,26 +677,16 @@ export function AdminPage() {
   const queryClient = useQueryClient()
   const gate = useAdminGate()
   const [tab, setTab] = useState<Tab>('access')
-  const ready = gate.state === 'ready'
   const session = useQuery({
     queryKey: ['admin', 'session'],
     queryFn: getAdminSession,
-    enabled: ready,
+    enabled: gate.state === 'ready',
   })
-  // Tab badges: open requests and active downloads. Same query keys as the
-  // tabs themselves, so the cache is shared and nothing is fetched twice.
-  const requests = useQuery({
-    queryKey: ['admin', 'access-requests'],
-    queryFn: listAccessRequests,
-    refetchInterval: 5000,
-    enabled: ready,
-  })
-  const queue = useQuery({ queryKey: ['queue'], queryFn: getQueue, refetchInterval: 5000, enabled: ready })
-  const openRequests = requests.data?.requests.filter((r) => r.status === 'pending').length ?? 0
-  const activeDownloads = queue.data?.items.filter((i) => i.status === 'queued' || i.status === 'running').length ?? 0
-  const badges: Partial<Record<Tab, number>> = { access: openRequests, downloads: activeDownloads }
 
-  const goBack = useCallback(() => navigate('/'), [navigate])
+  // Mouse/touch page: keep the TV focus engine from replaying the previous
+  // screen's Enter action, and let Escape/Backspace go back to the app.
+  useRegisterNav([], () => {}, [])
+  useBackHandler(() => navigate('/'))
 
   const lock = gate.lock
   const onLocked = useCallback(() => {
@@ -779,69 +703,42 @@ export function AdminPage() {
     onLocked()
   }
 
-  // Number keys 1–4 jump between the tabs (not while typing).
-  useEffect(() => {
-    if (!ready) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return
-      const el = e.target as HTMLElement | null
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return
-      const idx = Number(e.key) - 1
-      if (Number.isInteger(idx) && idx >= 0 && idx < TABS.length) setTab(TABS[idx].id)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [ready])
-
   return (
     <div className="admin-page">
-      <AdminKeys onBack={goBack} rootSelector=".admin-page" />
       <header className="admin-header">
-        <button type="button" className="back-btn" onClick={goBack} aria-label="Zurück zur App">
+        <button type="button" className="back-btn" onClick={() => navigate('/')} aria-label="Zurück zur App">
           <Icon name="back" w={20} />
         </button>
-        <div className="admin-header__title">
-          <div className="grid-eyebrow">REDSTREAM · ADMIN</div>
-          <h1 className="grid-h1">Verwaltung</h1>
+        <div>
+          <div className="grid-eyebrow">REDSTREAM</div>
+          <h1 className="grid-h1">Admin-Bereich</h1>
         </div>
-        {ready ? (
+        {gate.state === 'ready' && (
           <div className="admin-header__session">
-            <div className="admin-session">
-              <span className="admin-session__eyebrow">Admin-Sitzung · nur Terminal-Freigabe</span>
-              <span className="admin-session__state">
-                <i className="admin-session__dot" aria-hidden="true" />
-                Sitzung aktiv · widerrufbar
-                {session.data?.approved_at && <span className="admin-muted"> · seit {formatTime(session.data.approved_at)}</span>}
+            {session.data && (
+              <span className="admin-muted text-body-md">
+                Dieser Browser ist dauerhaft freigegeben{session.data.approved_at && <> (seit {formatTime(session.data.approved_at)})</>}
               </span>
-            </div>
-            <button type="button" className="filter btn-sm admin-danger" onClick={logout}>
-              Sitzung beenden
+            )}
+            <button type="button" className="filter" onClick={logout}>
+              Admin abmelden
             </button>
           </div>
-        ) : null}
+        )}
       </header>
 
-      {!ready ? (
+      {gate.state !== 'ready' ? (
         <GateScreen state={gate.state} code={gate.code} onRequest={gate.request} />
       ) : (
         <>
-          <div className="adm-tabs" role="tablist" aria-label="Bereiche">
-            {TABS.map((t, i) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === t.id}
-                className={'adm-tab' + (tab === t.id ? ' on' : '')}
-                onClick={() => setTab(t.id)}
-                title={`${t.label} (Taste ${i + 1})`}
-              >
+          <div className="filters admin-tabs">
+            {TABS.map((t) => (
+              <button key={t.id} type="button" className={'filter' + (tab === t.id ? ' on' : '')} onClick={() => setTab(t.id)}>
                 {t.label}
-                {!!badges[t.id] && <span className="adm-tab__badge">{badges[t.id]}</span>}
               </button>
             ))}
           </div>
-          <div className="admin-content" role="tabpanel">
+          <div className="admin-content">
             {tab === 'access' && <AccessTab onLocked={onLocked} />}
             {tab === 'downloads' && <DownloadsTab />}
             {tab === 'library' && <LibraryTab />}

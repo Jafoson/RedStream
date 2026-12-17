@@ -1,351 +1,36 @@
-/* Einstellungen — grouped rows (mockups: tv/pc/phone "Einstellungen"). */
 .settings-block {
-  margin-bottom: 22px;
+  margin-bottom: 20px;
 }
 
-.settings-group {
+.settings-section {
   margin: 0 var(--gutter-x);
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  overflow: visible;
-}
-
-.settings-note {
   padding: 16px;
-  color: var(--muted);
-}
-
-/* ---- a single option row ---- */
-.srow {
-  display: flex;
-  align-items: center;
-  gap: 24px;
-  min-height: 64px;
-  padding: 12px 18px;
-  border-radius: var(--radius);
-  background: transparent;
-  border: 1px solid transparent;
-  cursor: pointer;
-  position: relative;
-  transition: transform 0.14s, box-shadow 0.14s, background 0.16s;
-}
-.srow__tx {
-  flex: 1;
-  min-width: 0;
-}
-.srow h4 {
-  margin: 0 0 4px;
-  font-size: 17px;
-  font-weight: 800;
-  letter-spacing: -0.01em;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.srow p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1.45;
-}
-.srow:hover {
-  background: var(--panel-2);
-}
-.srow.is-foc {
-  background: var(--panel-3);
-  border-color: var(--line-2);
-  box-shadow: var(--focus-shadow);
-  /* a quarter of the shared scale: full-width rows must not balloon */
-  transform: scale(calc(1 + (var(--focus-scale) - 1) / 4));
-  z-index: 5;
-}
-.srow__input {
-  max-width: 320px;
-  flex: none;
-  width: 320px;
-}
-.srow .btn {
-  flex: none;
-  pointer-events: none; /* the row itself is the click target */
-}
-.btn-danger {
-  background: rgba(255, 107, 107, 0.12);
-  border: 1px solid rgba(255, 107, 107, 0.45);
-  color: #ff8a8a;
-  font-weight: 700;
-  border-radius: var(--radius-sm);
-}
-.srow.is-foc .btn-danger {
-  background: #ff6b6b;
-  color: #1a0f0f;
-}
-
-.badge-s {
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  padding: 3px 8px;
-  border-radius: 999px;
-  color: var(--gold);
-  border: 1px solid color-mix(in srgb, var(--gold) 60%, transparent);
-}
-
-/* ---- switch with explicit An/Aus text (never colour alone) ---- */
-.sw {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  flex: none;
-}
-.sw__label {
-  min-width: 2.2em;
-  text-align: right;
-  font-weight: 800;
-  font-size: 15px;
-  color: var(--muted);
-}
-.sw__track {
-  width: 56px;
-  height: 32px;
-  border-radius: 999px;
-  background: var(--bg);
-  border: 1px solid var(--line-2);
-  position: relative;
-  transition: background 0.16s;
-}
-.sw__knob {
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: var(--muted);
-  transition: left 0.16s, background 0.16s;
-}
-.sw__track.on {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.sw__track.on .sw__knob {
-  left: 27px;
-  background: #fff;
-}
-.sw__track.on + .sw__label,
-.sw__label:has(+ .sw__track.on) {
-  color: var(--text);
-}
-
-/* ---- segmented choice ---- */
-.seg {
-  display: flex;
-  flex: none;
-  padding: 4px;
-  gap: 4px;
-  border-radius: 14px;
-  background: var(--bg);
-  border: 1px solid var(--line-2);
-}
-.seg__opt {
-  height: 44px;
-  padding: 0 18px;
-  border-radius: 10px;
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font-weight: 700;
-  font-size: 15px;
-}
-.seg__opt:hover {
-  color: var(--text);
-}
-.seg__opt.on {
-  background: var(--accent);
-  color: #fff;
-}
-
-/* ---- storage ---- */
-.storage {
-  padding: 14px 18px 12px;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
-.storage + .storage {
-  border-top: 1px solid var(--line);
+
+.settings-section__hint {
+  margin: 0;
 }
-.storage__head {
+
+.storage-banner__row {
   display: flex;
-  align-items: baseline;
-  gap: 12px;
-  flex-wrap: wrap;
+  justify-content: space-between;
 }
-.storage__name {
-  font-weight: 800;
-  font-size: 17px;
-}
-.storage__path {
-  color: var(--muted-2);
-  font-size: 14px;
-}
-.storage__free {
-  margin-left: auto;
-  font-weight: 700;
-}
-.storage__bar {
+
+.settings-field {
   display: flex;
-  height: 18px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--bg);
-  border: 1px solid var(--line-2);
-}
-.storage__seg--rs {
-  background: var(--accent);
-}
-.storage__seg--other {
-  background: #5b6176;
-}
-.storage__legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 22px;
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 600;
-}
-.storage__total {
-  margin-left: auto;
-}
-.dot {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  margin-right: 6px;
-}
-.dot--rs {
-  background: var(--accent);
-}
-.dot--other {
-  background: #5b6176;
-}
-.storage__sum {
-  padding: 4px 18px 10px;
-  color: var(--muted);
-  font-size: 14px;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 420px;
 }
 
-/* ---- TV: 10-foot sizing ---- */
-html[data-form='tv'] .settings-group {
-  padding: 14px;
-  gap: 12px;
-}
-html[data-form='tv'] .srow {
-  min-height: var(--tv-row-h);
-  gap: 40px;
-  padding: 18px 32px;
-  border-radius: 24px;
-}
-html[data-form='tv'] .srow h4 {
-  font-size: 30px;
-}
-html[data-form='tv'] .srow p {
-  font-size: var(--tv-body);
-}
-html[data-form='tv'] .srow__input {
-  width: 440px;
-  max-width: 440px;
-}
-html[data-form='tv'] .seg {
-  padding: 6px;
-  border-radius: 20px;
-}
-html[data-form='tv'] .seg__opt {
-  height: 64px;
-  padding: 0 26px;
-  font-size: 24px;
-  border-radius: 15px;
-}
-html[data-form='tv'] .sw__label {
-  font-size: 26px;
-}
-html[data-form='tv'] .sw__track {
-  width: 88px;
-  height: 48px;
-}
-html[data-form='tv'] .sw__knob {
-  width: 38px;
-  height: 38px;
-  top: 4px;
-  left: 4px;
-}
-html[data-form='tv'] .sw__track.on .sw__knob {
-  left: 44px;
-}
-html[data-form='tv'] .badge-s {
-  font-size: var(--tv-min);
-}
-html[data-form='tv'] .storage__name {
-  font-size: 30px;
-}
-html[data-form='tv'] .storage__path,
-html[data-form='tv'] .storage__legend,
-html[data-form='tv'] .storage__free,
-html[data-form='tv'] .storage__sum {
-  font-size: 22px;
-}
-html[data-form='tv'] .storage__bar {
-  height: 40px;
-}
-html[data-form='tv'] .settings-note {
-  font-size: var(--tv-body);
+.settings-field .text-input {
+  box-sizing: border-box;
+  height: 46px;
 }
 
-/* ---- PC ---- */
-html[data-form='pc'] .srow {
-  min-height: 72px;
-}
-html[data-form='pc'] .srow h4 {
-  font-size: 18px;
-}
-html[data-form='pc'] .srow p {
-  font-size: 14px;
-}
-
-/* ---- phone: stacked rows, ≥56px tap targets ---- */
-html[data-form='phone'] .settings-group {
-  padding: 4px;
-}
-html[data-form='phone'] .srow {
-  min-height: 60px;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-}
-html[data-form='phone'] .srow__input {
-  width: 100%;
-  max-width: none;
-  font-size: 16px; /* no iOS zoom */
-}
-html[data-form='phone'] .seg {
-  width: 100%;
-}
-html[data-form='phone'] .seg__opt {
-  flex: 1;
-  height: 48px;
-}
-
-/* ---- "Bewegung reduzieren" (Vorschlag): no zoom/slide, ring stays ---- */
-html[data-reduce-motion] *,
-html[data-reduce-motion] *::before,
-html[data-reduce-motion] *::after {
-  transition: none !important;
-  scroll-behavior: auto !important;
-}
-html[data-reduce-motion] .is-foc {
-  transform: none !important;
+.settings-field .text-input.is-foc {
+  box-shadow: 0 0 0 2px var(--accent);
 }

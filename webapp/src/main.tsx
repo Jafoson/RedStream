@@ -15,26 +15,6 @@ import './styles/global.css'
 // for a frame before GridPage's [data-tv]-scoped CSS takes effect.
 applyTvAttribute()
 applyMobileAttribute()
-
-// `html[data-form]` = tv | pc | phone — one switch the form-scoped CSS and
-// components hang off, derived from the two detectors above (phone wins over
-// tv, and neither set means PC). Kept in sync with a MutationObserver because
-// Settings can flip the TV/mobile overrides at runtime.
-function syncFormAttribute(): void {
-  const el = document.documentElement
-  const form =
-    el.getAttribute('data-mobile') === 'true'
-      ? 'phone'
-      : el.getAttribute('data-tv') === 'true'
-        ? 'tv'
-        : 'pc'
-  el.setAttribute('data-form', form)
-}
-syncFormAttribute()
-new MutationObserver(syncFormAttribute).observe(document.documentElement, {
-  attributes: true,
-  attributeFilter: ['data-tv', 'data-mobile'],
-})
 captureInstallPrompt()
 
 const queryClient = new QueryClient({

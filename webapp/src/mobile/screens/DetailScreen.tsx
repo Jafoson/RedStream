@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getEpisodes, getPreferredLanguage, getSeasons, getSeriesDetail, setSeriesLanguage, type Episode } from '../../api/series'
 import { getAllProgress, type ProgressEntry } from '../../api/stream'
 import { addToWatchlist, isInWatchlist, removeFromWatchlist } from '../../api/watchlist'
 import { useCast } from '../CastContext'
-import { ErrorBox, OptionRow, Poster, ProgressLine, Sheet, Skel, StateBox, useMToast, usePlay } from '../components'
-import { epCode, languageLabel, remainingLabel, shortLanguageLabel, sortLanguages } from '../format'
+import { ErrorBox, Poster, ProgressLine, Spinner, TopBar, useMToast, usePlay } from '../components'
+import { epCode, languageLabel, shortLanguageLabel, sortLanguages } from '../format'
 import { MIcon } from '../icons'
 import type { PlayItem } from '../types'
 
@@ -40,9 +40,8 @@ export function DetailScreen() {
   const [seasonIndex, setSeasonIndex] = useState<number | null>(null)
   const [language, setLanguage] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(false)
-  const [optionsFor, setOptionsFor] = useState<Episode | null>(null)
-  const [langSheet, setLangSheet] = useState(false)
-  const navigate = useNavigate()
+  const [menuFor, setMenuFor] = useState<string | null>(null)
+  const [langMenu, setLangMenu] = useState(false)
 
   useEffect(() => {
     if (prefLang.data && language === null) setLanguage(prefLang.data)
@@ -102,7 +101,7 @@ export function DetailScreen() {
   }
 
   const pickLanguage = (lang: string) => {
-    setLangSheet(false)
+    setLangMenu(false)
     setLanguage(lang)
     setSeriesLanguage(seriesUrl, lang).catch(() => {})
   }
@@ -110,141 +109,128 @@ export function DetailScreen() {
   const backdrop = detail.data?.backdrop_url || detail.data?.poster_url
   const meta = [detail.data?.release_year, (detail.data?.genres ?? []).slice(0, 3).join(' · ')].filter(Boolean).join('  ·  ')
   const started = nextUp ? progress.has(nextUp.url) : false
-  const seasonNo = season?.season_number ?? 1
-  const nextTitle = nextUp ? (nextUp.title_de || nextUp.title_en || '').trim() : ''
-  const back = () => (window.history.state?.idx > 0 ? navigate(-1) : navigate('/'))
 
   return (
     <>
-      <div className="m-scroll m-scroll--detail">
-        <div className="m-dh">
-          <Poster title="" image={backdrop} className="m-dh__img" />
-          <div className="m-dh__shade" />
-          <div className="m-dh__bar">
-            <button type="button" className="m-icon-btn m-icon-btn--glass" aria-label="Zurück" onClick={back}>
-              <MIcon name="back" />
-            </button>
-            <button
-              type="button"
-              className={'m-icon-btn m-icon-btn--glass' + (cast.target ? ' m-accent' : '')}
-              aria-label="Auf TV abspielen"
-              onClick={() => cast.setSheetOpen(true)}
-            >
-              <MIcon name={cast.target ? 'castOn' : 'cast'} />
-            </button>
-          </div>
-          <div className="m-dh__ti">
+      <TopBar title="" large={false} back />
+      <div className="m-scroll">
+        <div className="m-hero">
+          <Poster title="" image={backdrop} className="m-poster--wide" />
+          <div className="m-hero__shade" />
+          <div className="m-hero__text">
             <h1>{title}</h1>
-            {meta && <p>{meta}</p>}
+            {meta && <p className="m-muted">{meta}</p>}
           </div>
         </div>
 
-        <div className="m-quick">
-          <button type="button" disabled={languageOptions.length === 0} onClick={() => setLangSheet(true)}>
-            <MIcon name="translate" size={22} />
-            <span>{language ? languageLabel(language).split(' · ')[0] : 'Sprache'}</span>
+        <div className="m-actions">
+          <button type="button" className="m-btn m-btn--primary m-btn--grow" disabled={!nextUp} onClick={() => nextUp && play(item(nextUp))}>
+            <MIcon name={cast.target ? 'tv' : 'play'} size={20} />
+            {nextUp ? `${started ? 'Weiterschauen' : 'Abspielen'} ${epCode(season?.season_number ?? 1, nextUp.episode_number)}` : 'Abspielen'}
           </button>
-          <button type="button" className={inList.data ? 'on' : ''} aria-pressed={!!inList.data} onClick={toggleList}>
-            <MIcon name={inList.data ? 'bookmark' : 'bookmarkOutline'} size={22} />
-            <span>{inList.data ? 'Auf der Liste' : 'Meine Liste'}</span>
-          </button>
-          <button type="button" className={cast.target ? 'on' : ''} onClick={() => cast.setSheetOpen(true)}>
-            <MIcon name={cast.target ? 'castOn' : 'tv'} size={22} />
-            <span>{cast.target ? cast.target.name : 'Auf TV'}</span>
+          <button type="button" className={'m-icon-btn' + (inList.data ? ' m-accent' : '')} aria-label="Meine Liste" onClick={toggleList}>
+            <MIcon name={inList.data ? 'bookmark' : 'bookmarkOutline'} size={28} />
           </button>
         </div>
+
+        {languageOptions.length > 0 && (
+          <div className="m-langpick">
+            <button type="button" className="m-btn m-btn--outline" onClick={() => setLangMenu((v) => !v)}>
+              <MIcon name="translate" size={18} />
+              {language ? languageLabel(language) : 'Sprache'}
+            </button>
+            {langMenu && (
+              <div className="m-menu">
+                {languageOptions.map((l) => (
+                  <button key={l} type="button" onClick={() => pickLanguage(l)}>
+                    <span className="m-menu__check">{l === language && <MIcon name="check" size={18} />}</span>
+                    {languageLabel(l)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {detail.data?.description && (
-          <>
-            <p className={'m-desc' + (expanded ? ' expanded' : '')}>{detail.data.description}</p>
-            <button type="button" className="m-more-link" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
-              {expanded ? 'Weniger' : 'Mehr'}
-            </button>
-          </>
+          <p className={'m-desc' + (expanded ? ' expanded' : '')} onClick={() => setExpanded((v) => !v)}>
+            {detail.data.description}
+          </p>
         )}
 
-        {seasons.isError && (
-          <ErrorBox title="Staffeln nicht erreichbar" message={String((seasons.error as Error).message)} onRetry={() => seasons.refetch()} />
-        )}
+        {seasons.isLoading && <Spinner />}
+        {seasons.isError && <ErrorBox message={String((seasons.error as Error).message)} onRetry={() => seasons.refetch()} />}
         {(seasons.data?.length ?? 0) > 1 && (
-          <div className="m-tabs" role="tablist">
+          <div className="m-tabs">
             {seasons.data!.map((s, i) => (
-              <button
-                key={s.url}
-                type="button"
-                role="tab"
-                aria-selected={i === (seasonIndex ?? 0)}
-                className={i === (seasonIndex ?? 0) ? 'active' : ''}
-                onClick={() => setSeasonIndex(i)}
-              >
+              <button key={s.url} type="button" className={i === (seasonIndex ?? 0) ? 'active' : ''} onClick={() => setSeasonIndex(i)}>
                 {s.are_movies ? 'Filme' : `Staffel ${s.season_number}`}
               </button>
             ))}
           </div>
         )}
 
-        {(seasons.isLoading || (episodes.isLoading && !!season)) && (
-          <div aria-busy="true" aria-label="Folgen laden">
-            {Array.from({ length: 4 }, (_, i) => (
-              <div key={i} className="m-ep">
-                <Skel className="m-ep__thumb" />
-                <div className="m-ep__tx">
-                  <Skel className="m-sk--line" />
-                  <Skel className="m-sk--line m-sk--short" />
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-        {episodes.isError && (
-          <ErrorBox title="Folgen nicht erreichbar" message={String((episodes.error as Error).message)} onRetry={() => episodes.refetch()} />
-        )}
-        {episodes.data && epList.length === 0 && <StateBox icon="info" title="Keine Folgen" text="Für diese Staffel sind noch keine Folgen verfügbar." />}
-
+        {episodes.isLoading && season && <Spinner />}
+        {episodes.isError && <ErrorBox message={String((episodes.error as Error).message)} onRetry={() => episodes.refetch()} />}
         <div className="m-episodes">
           {epList.map((ep) => {
             const p = progress.get(ep.url)
             const epTitle = (ep.title_de || ep.title_en || '').trim() || `Folge ${ep.episode_number}`
-            const fraction = p && !p.completed && p.duration_seconds > 0 ? p.position_seconds / p.duration_seconds : 0
-            const left = p && !p.completed ? remainingLabel(p.position_seconds, p.duration_seconds) : null
             return (
-              <div key={ep.url} className="m-ep">
-                <button type="button" className="m-ep__main" onClick={() => play(item(ep))} aria-label={`Folge ${ep.episode_number}: ${epTitle} abspielen`}>
-                  <span className="m-ep__thumb">
-                    {ep.preview_url ? <img src={ep.preview_url} alt="" loading="lazy" /> : <span className="m-ep__num">{ep.episode_number}</span>}
-                    {fraction > 0 && <ProgressLine fraction={fraction} className="m-ep__progress" />}
-                    {p?.completed && (
-                      <span className="m-ep__done" aria-hidden="true">
-                        <MIcon name="check" size={16} />
-                      </span>
-                    )}
-                  </span>
-                  <span className="m-ep__tx">
-                    <strong>
-                      {ep.episode_number}. {epTitle}
-                    </strong>
-                    <span className="m-ep__meta">
+              <div key={ep.url} className="m-episode">
+                <button type="button" className="m-episode__main" onClick={() => play(item(ep))}>
+                  <span className="m-episode__num">{ep.episode_number}</span>
+                  <span className="m-episode__text">
+                    <strong>{epTitle}</strong>
+                    <span className="m-episode__meta">
                       {ep.downloaded && (
-                        <span title="Auf dem Server gespeichert" aria-label="Auf dem Server gespeichert" className="m-ep__dl">
+                        <span title="Heruntergeladen" aria-label="Heruntergeladen">
                           <MIcon name="downloadDone" size={14} />
                         </span>
                       )}
                       {p?.completed ? (
                         <span className="m-accent">Gesehen</span>
-                      ) : left ? (
-                        <span className="m-ep__rest">{left}</span>
+                      ) : p && p.duration_seconds > 0 ? (
+                        <span>{Math.round((p.position_seconds / p.duration_seconds) * 100)} % gesehen</span>
                       ) : (
-                        <span>{sortLanguages(ep.available_languages ?? []).map(shortLanguageLabel).join(' · ')}</span>
+                        <span className="m-muted2">{sortLanguages(ep.available_languages ?? []).map(shortLanguageLabel).join(' · ')}</span>
                       )}
                     </span>
+                    {p && !p.completed && p.duration_seconds > 0 && (
+                      <ProgressLine fraction={p.position_seconds / p.duration_seconds} className="m-episode__progress" />
+                    )}
                   </span>
                 </button>
                 {cast.target ? (
-                  <button type="button" className="m-icon-btn" aria-label="Abspiel-Optionen" onClick={() => setOptionsFor(ep)}>
-                    <MIcon name="more" />
-                  </button>
+                  <div className="m-episode__more">
+                    <button type="button" className="m-icon-btn" aria-label="Optionen" onClick={() => setMenuFor(menuFor === ep.url ? null : ep.url)}>
+                      <MIcon name="more" />
+                    </button>
+                    {menuFor === ep.url && (
+                      <div className="m-menu m-menu--right">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuFor(null)
+                            play(item(ep))
+                          }}
+                        >
+                          <MIcon name="tv" size={18} /> Auf {cast.target.name} abspielen
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuFor(null)
+                            play(item(ep), true)
+                          }}
+                        >
+                          <MIcon name="phone" size={18} /> Auf diesem Handy abspielen
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 ) : (
-                  <span className="m-accent m-ep__play" aria-hidden="true">
+                  <span className="m-accent m-episode__play" aria-hidden="true">
                     <MIcon name="play" />
                   </span>
                 )}
@@ -253,70 +239,6 @@ export function DetailScreen() {
           })}
         </div>
       </div>
-
-      <div className="m-cta">
-        <button type="button" className="m-btn m-btn--primary m-cta__main" disabled={!nextUp} onClick={() => nextUp && play(item(nextUp))}>
-          <MIcon name={cast.target ? 'tv' : 'play'} size={24} />
-          <span className="m-cta__tx">
-            <strong>{nextUp ? (started ? 'Weiterschauen' : 'Abspielen') : 'Abspielen'}</strong>
-            {nextUp && (
-              <small>
-                {epCode(seasonNo, nextUp.episode_number)}
-                {nextTitle ? ` · ${nextTitle}` : ''}
-                {cast.target ? ` · auf ${cast.target.name}` : ''}
-              </small>
-            )}
-          </span>
-        </button>
-      </div>
-
-      {langSheet && (
-        <Sheet title="Sprache" onClose={() => setLangSheet(false)}>
-          <div role="radiogroup" aria-label="Sprache">
-            {languageOptions.map((l) => (
-              <OptionRow key={l} title={languageLabel(l)} selected={l === language} onClick={() => pickLanguage(l)} />
-            ))}
-          </div>
-          <p className="m-sheet__text">Gilt für diese Serie und wird für dein Profil gemerkt.</p>
-        </Sheet>
-      )}
-
-      {optionsFor && cast.target && (
-        <Sheet title={`Folge ${optionsFor.episode_number} abspielen`} onClose={() => setOptionsFor(null)}>
-          <button
-            type="button"
-            className="m-target"
-            onClick={() => {
-              play(item(optionsFor))
-              setOptionsFor(null)
-            }}
-          >
-            <span className="m-target__ic">
-              <MIcon name="tv" size={22} />
-            </span>
-            <span className="m-target__text">
-              <strong>Auf {cast.target.name}</strong>
-              <span>Auf dem Fernseher starten</span>
-            </span>
-          </button>
-          <button
-            type="button"
-            className="m-target"
-            onClick={() => {
-              play(item(optionsFor), true)
-              setOptionsFor(null)
-            }}
-          >
-            <span className="m-target__ic">
-              <MIcon name="phone" size={22} />
-            </span>
-            <span className="m-target__text">
-              <strong>Auf diesem Handy</strong>
-              <span>Hier im Player ansehen</span>
-            </span>
-          </button>
-        </Sheet>
-      )}
     </>
   )
 }
