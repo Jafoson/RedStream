@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef } from 'react'
 import { useNavigate, type NavigateFunction } from 'react-router-dom'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { getAllProgress } from '../api/stream'
@@ -11,8 +11,9 @@ import { Rail } from '../components/layout/Rail'
 import { goToDetail } from '../navigation/detailLink'
 import type { DownloadPlayState } from '../navigation/playerState'
 import { claimNavigation, releaseNavigation } from '../navigation/navigationGuard'
-import { useCellFocus, useRegisterNav } from '../tv/FocusEngine'
+import { useCellFocus, useRegisterNav, useFocusEngine } from '../tv/FocusEngine'
 import { useAutoScrollRow } from '../tv/alignRow'
+import { useFormFactor } from '../styles/useFormFactor'
 import './HomePage.css'
 
 const DEFAULT_PROVIDER = 'VOE'
@@ -35,7 +36,12 @@ function nextEpisodeQueryKey(p: ProgressItem) {
 // finished, right up until you touch the next one yourself elsewhere.
 async function resolveContinueTarget(queryClient: QueryClient, p: ProgressItem) {
   if (!p.completed) {
-    return { episodeUrl: p.episode_url, season: p.season, episodeNumber: p.episode_number, episodeTitle: p.episode_title }
+    return {
+      episodeUrl: p.episode_url,
+      season: p.season,
+      episodeNumber: p.episode_number,
+      episodeTitle: p.episode_title,
+    }
   }
   const next = await queryClient.fetchQuery({
     queryKey: nextEpisodeQueryKey(p),
@@ -43,7 +49,12 @@ async function resolveContinueTarget(queryClient: QueryClient, p: ProgressItem) 
     staleTime: 5 * 60 * 1000,
   })
   if (next) {
-    return { episodeUrl: next.episodeUrl, season: next.season, episodeNumber: next.episodeNumber, episodeTitle: next.episodeTitle }
+    return {
+      episodeUrl: next.episodeUrl,
+      season: next.season,
+      episodeNumber: next.episodeNumber,
+      episodeTitle: next.episodeTitle,
+    }
   }
   // Season finale (or the lookup failed) — nothing to advance to, fall back
   // to the frontier itself rather than doing nothing on click.
@@ -81,24 +92,12 @@ function resumeContinueWatching(navigate: NavigateFunction, queryClient: QueryCl
   })
 }
 
-function greeting(hour: number): string {
-  if (hour < 5) return 'Gute Nacht'
-  if (hour < 11) return 'Guten Morgen'
-  if (hour < 17) return 'Hallo'
-  if (hour < 22) return 'Guten Abend'
-  return 'Gute Nacht'
-}
-
 export function HomePage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const scrollerRef = useRef<HTMLDivElement>(null)
-  const [now, setNow] = useState(() => new Date())
-
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 60000)
-    return () => clearInterval(t)
-  }, [])
+  const { focus } = useFocusEngine()
+  const form = useFormFactor()
 
   // Polled (not just fetch-on-mount) so the "Weiterschauen" row's progress
   // bars/labels stay live while Home is open — same reasoning as
@@ -146,10 +145,30 @@ export function HomePage() {
       ].filter((r) => r.items.length > 0)
     : []
 
+  const fresh = [...(newSeries.data ?? []), ...(newAnimes.data ?? [])]
+    .filter((item, i, arr) => arr.findIndex((x) => x.url === item.url) === i)
+    .slice(0, 4)
+  const offset = form === 'pc' && fresh.length ? 1 : 0
+  const active = rows[Math.max(0, focus.row - offset)] ?? rows[0]
+  const selected = active?.items[focus.col] ?? active?.items[0]
+  const progress = selected && 'episode_url' in selected ? selected : undefined
+  const next = useQuery({
+    queryKey: progress ? nextEpisodeQueryKey(progress) : ['home-no-episode'],
+    queryFn: () => findNextEpisodeAfter(progress!.series_url, progress!.season, progress!.episode_number),
+    enabled: !!progress?.completed,
+    staleTime: 5 * 60 * 1000,
+  })
+  const episode = progress?.completed ? next.data : undefined
+
   useRegisterNav(
-    rows.map((r) => r.items.length),
+    [...(offset ? [fresh.length] : []), ...rows.map((r) => r.items.length)],
     (row, col) => {
-      const r = rows[row]
+      if (offset && !row) {
+        const item = fresh[col]
+        goToDetail(navigate, item.url, item.title, item.poster_url)
+        return
+      }
+      const r = rows[row - offset]
       if (!r) return
       if (r.key === 'cw') {
         const p = continueWatching.data?.[col]
@@ -159,14 +178,22 @@ export function HomePage() {
         goToDetail(navigate, item.url, item.title, item.poster_url)
       }
     },
-    [rows.map((r) => r.items.length).join(',')],
+    [
+      offset,
+      fresh.length,
+      rows.map((r) => r.items.length).join(','),
+      continueWatching.data,
+      watchlist.data,
+      newSeries.data,
+      newAnimes.data,
+      popularSeries.data,
+      popularMovies.data,
+      popularAnimes.data,
+    ],
     'remember',
   )
 
   useAutoScrollRow(scrollerRef)
-
-  const weekday = now.toLocaleDateString('de-DE', { weekday: 'long' })
-  const day = now.toLocaleDateString('de-DE', { day: 'numeric', month: 'long' })
 
   if (!allSettled) {
     return (
@@ -176,32 +203,71 @@ export function HomePage() {
     )
   }
 
-  return (
-    <div className="scroller" ref={scrollerRef}>
-      <div className="home-greet">
+  const featured = offset && focus.row === 0 ? fresh[focus.col] : selected
+  const art =
+    featured && ('episode_url' in featured ? featured.backdrop_url || featured.preview_url : featured.poster_url)
+  const intro = (
+    <div className="home-intro">
+      <section className="home-feature">
+        {art && <img src={art} alt="" />}
         <div>
+          <strong>{offset && !focus.row ? 'Neue Folgen' : active?.label}</strong>
           <h1>
-            {greeting(now.getHours())}
+            {featured ? ('episode_url' in featured ? featured.series_title : featured.title) : 'Keine Titel verfügbar'}
           </h1>
-          <p>Schnapp dir eine Decke — wo möchtest du weitermachen?</p>
+          {progress && !(offset && !focus.row) && (
+            <p>
+              Staffel {episode?.season ?? progress.season} · Folge {episode?.episodeNumber ?? progress.episode_number} ·{' '}
+              {episode?.episodeTitle ?? progress.episode_title}
+            </p>
+          )}
+          {featured && 'genres' in featured && Array.isArray(featured.genres) && <p>{featured.genres?.join(' · ')}</p>}
         </div>
-        <div className="clock">
-          <b>{now.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</b>
-          {weekday}, {day}
-        </div>
+      </section>
+      {!!offset && (
+        <aside className="home-new" data-row="0">
+          <h2>Neue Folgen</h2>
+          {fresh.map((item, i) => (
+            <button
+              key={item.url}
+              className={focus.region === 'content' && !focus.row && focus.col === i ? 'is-foc' : ''}
+              onClick={() => goToDetail(navigate, item.url, item.title, item.poster_url)}
+            >
+              {item.poster_url && <img src={item.poster_url} alt="" />}
+              <span>{item.title}</span>
+            </button>
+          ))}
+        </aside>
+      )}
+    </div>
+  )
+  return (
+    <div className="home-page">
+      {form === 'tv' && intro}
+      <div className="scroller" ref={scrollerRef}>
+        {form !== 'tv' && intro}
+        {rows.map((r, index) => {
+          const rowIndex = index + offset
+          return (
+            <Rail
+              key={r.key}
+              title={r.label}
+              rowIndex={rowIndex}
+              itemCount={r.items.length}
+              meta={r.items.length + ' Titel'}
+              variant={r.key === 'cw' ? 'wide' : 'poster'}
+            >
+              {r.key === 'cw'
+                ? (r.items as Awaited<ReturnType<typeof getAllProgress>>).map((p, i) => (
+                    <ContinueCell key={p.episode_url} rowIndex={rowIndex} col={i} progress={p} />
+                  ))
+                : (r.items as { url: string; title: string; poster_url?: string }[]).map((item, i) => (
+                    <PosterCell key={item.url} rowIndex={rowIndex} col={i} item={item} />
+                  ))}
+            </Rail>
+          )
+        })}
       </div>
-
-      {rows.map((r, rowIndex) => (
-        <Rail key={r.key} title={r.label} rowIndex={rowIndex} itemCount={r.items.length}>
-          {r.key === 'cw'
-            ? (r.items as Awaited<ReturnType<typeof getAllProgress>>).map((p, i) => (
-                <ContinueCell key={p.episode_url} rowIndex={rowIndex} col={i} progress={p} />
-              ))
-            : (r.items as { url: string; title: string; poster_url?: string }[]).map((item, i) => (
-                <PosterCell key={item.url} rowIndex={rowIndex} col={i} item={item} />
-              ))}
-        </Rail>
-      ))}
     </div>
   )
 }
@@ -228,15 +294,7 @@ function PosterCell({
   )
 }
 
-function ContinueCell({
-  rowIndex,
-  col,
-  progress: p,
-}: {
-  rowIndex: number
-  col: number
-  progress: ProgressItem
-}) {
+function ContinueCell({ rowIndex, col, progress: p }: { rowIndex: number; col: number; progress: ProgressItem }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { isFocused, onHover } = useCellFocus(rowIndex, col)
@@ -269,6 +327,7 @@ function ContinueCell({
   return (
     <ContinueWatchingCard
       title={p.series_title}
+      episodeTitle={upNext ? upNext.episodeTitle : p.episode_title}
       episodeLabel={`S${season}:E${episodeNumber}`}
       left={remaining !== null ? `${remaining} min übrig` : undefined}
       thumbnailUrl={upNext ? undefined : p.preview_url}

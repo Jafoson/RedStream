@@ -44,6 +44,47 @@
   --grid-h1-size: clamp(24px, 3.2vw, 42px);
 
   --glow: 0 0 0 3px var(--accent), 0 22px 55px rgba(0, 0, 0, 0.65);
+
+  /* One focus-ring design for every .is-foc element (mockups: 5px accent
+     border + halo + glow + scale). Components may still override parts. */
+  --focus-w: 5px;
+  --focus-scale: 1.08;
+  --focus-shadow:
+    0 0 0 var(--focus-w) var(--accent),
+    0 0 0 calc(var(--focus-w) + 4px) color-mix(in srgb, var(--accent) 28%, transparent),
+    0 0 38px color-mix(in srgb, var(--accent) 42%, transparent),
+    0 26px 60px rgba(0, 0, 0, 0.7);
+}
+
+/* ── Form factors ────────────────────────────────────────────────────────────
+   html[data-form] is set in main.tsx from the tv/mobile detectors. The brand
+   tokens above stay shared; only density/sizing/shell differ here, per the
+   mockups (mockups/tv.html, pc.html, phone.html). */
+
+/* TV — 10-foot: large type, large targets, overscan-safe margins, icon rail. */
+html[data-form='tv'] {
+  --tv-safe-x: 80px;
+  --tv-safe-y: 48px;
+  --tv-body: 24px;
+  --tv-min: 18px;
+  --tv-btn-h: 88px;
+  --tv-chip-h: 68px;
+  --tv-row-h: 92px;
+  --sidebar-w: 300px;
+  --sidebar-collapsed: 176px;
+  --gutter-x: clamp(80px, 6vw, 112px);
+  --card-w: clamp(184px, 16vw, 236px);
+  --grid-h1-size: clamp(34px, 3.4vw, 52px);
+}
+
+/* PC — desktop: persistent labeled sidebar, denser grids, mouse/keyboard. */
+html[data-form='pc'] {
+  --focus-w: 4px;
+  --focus-scale: 1.05;
+  --sidebar-w: 232px;
+  --sidebar-collapsed: 232px;
+  --card-w: clamp(140px, 11.5vw, 184px);
+  --gutter-x: clamp(24px, 2.4vw, 40px);
 }
 
 html,

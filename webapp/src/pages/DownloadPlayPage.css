@@ -51,3 +51,22 @@
   font-size: 14px;
   margin: 0;
 }
+
+.download-play { background: radial-gradient(ellipse at top, var(--panel-2), var(--bg)); overflow: auto; }
+.download-play button:focus-visible { box-shadow: var(--focus-shadow); transform: scale(var(--focus-scale)); }
+.download-play .btn-primary:focus-visible { box-shadow: 0 0 0 3px #fff, var(--focus-shadow); }
+.resolve-steps { padding: 0; text-align: left; color: var(--muted); }
+.resolve-steps li, .resolve-actions { display: flex; align-items: center; gap: 18px; padding: 8px; }
+.resolve-actions { flex-wrap: wrap; justify-content: center; }
+.resolve-steps b {
+  display: grid;
+  place-items: center;
+  width: 2em;
+  height: 2em;
+  border-radius: 50%;
+  background: var(--panel-3);
+}
+.resolve-steps [aria-current] { color: var(--text); font-weight: 700; }
+.resolve-steps [aria-current] b { background: var(--accent); }
+html[data-form='tv'] .download-play__body { padding: var(--tv-safe-y) var(--tv-safe-x); font-size: var(--tv-body); }
+html[data-form='tv'] :is(.download-play__status,.download-play__note) { font-size: var(--tv-min); }

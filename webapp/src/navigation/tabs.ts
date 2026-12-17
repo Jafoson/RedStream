@@ -1,3 +1,5 @@
+import type { GridKind } from '../api/browse'
+
 // Mirrors app/lib/navigation/app_nav.dart's NavScreen enum — the set of
 // screens the Flutter app swaps in-place inside its shell (never a real
 // navigation push). We keep the same tab set, synced to a `?tab=` query
@@ -48,3 +50,22 @@ export const SIDEBAR_ITEMS: SidebarItem[] = [
   { tab: 'settings', label: 'Einstellungen', icon: 'settings', group: 'general' },
   { tab: 'profile-switch', label: 'Profil wechseln', icon: 'swap', group: 'profile' },
 ]
+
+// Katalog-Tabs "Serien · Anime · Filme" (TV/PC catalog header) — each one is
+// just the matching grid tab, switched through the same `?tab=` param.
+export const CATALOG_TABS: { tab: NavTab; label: string; kind: GridKind }[] = [
+  { tab: 'grid-serien', label: 'Serien', kind: 'series' },
+  { tab: 'grid-anime', label: 'Anime', kind: 'anime' },
+  { tab: 'grid-filme', label: 'Filme', kind: 'movies' },
+]
+
+// Tablet bottom bar (< 1024px): five primary destinations stay one tap away,
+// everything else lives behind "Mehr".
+export const BOTTOM_TABS: { tab: NavTab; label: string; icon: string }[] = [
+  { tab: 'home', label: 'Start', icon: 'home' },
+  { tab: 'grid-serien', label: 'Serien', icon: 'series' },
+  { tab: 'grid-anime', label: 'Anime', icon: 'anime' },
+  { tab: 'grid-filme', label: 'Filme', icon: 'film' },
+  { tab: 'search', label: 'Suche', icon: 'search' },
+]
+export const MORE_TABS: NavTab[] = ['watchlist', 'settings']

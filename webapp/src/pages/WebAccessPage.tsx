@@ -12,6 +12,9 @@ import './WebAccessPage.css'
 
 const DEVICE_ID_KEY = 'rstv_device_id'
 const POLL_INTERVAL_MS = 3000
+// Connection error: retry on its own after this many seconds (mockup
+// "Zugriff – verweigert / Fehler"), the button retries immediately.
+const RETRY_SECONDS = 8
 
 type State = 'requesting' | 'pending' | 'denied' | 'error'
 
@@ -19,6 +22,10 @@ export function WebAccessPage() {
   const { refresh } = useAuth()
   const [state, setState] = useState<State>('requesting')
   const [code, setCode] = useState<string | null>(null)
+  // True while polls fail (server unreachable) — the page keeps trying and
+  // says so instead of looking frozen.
+  const [offline, setOffline] = useState(false)
+  const [retryIn, setRetryIn] = useState(RETRY_SECONDS)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const deviceIdRef = useRef<string | null>(null)
   // Guards against React StrictMode's dev-only double-invoke of this effect,
@@ -40,6 +47,7 @@ export function WebAccessPage() {
     if (!deviceId) return
     try {
       const result = await pollAccess(deviceId)
+      setOffline(false)
       if (result.code) setCode(result.code)
       if (result.status === 'approved' && result.token) {
         stopPolling()
@@ -54,13 +62,17 @@ export function WebAccessPage() {
       // 'pending' — keep polling.
     } catch {
       // Transient network error while polling — keep trying, matching the
-      // Flutter screen's behavior exactly.
+      // Flutter screen's behavior exactly (but tell the user).
+      setOffline(true)
     }
   }, [refresh, stopPolling])
 
   const start = useCallback(async () => {
     setState('requesting')
     setCode(null)
+    setOffline(false)
+    setRetryIn(RETRY_SECONDS)
+    stopPolling()
     let deviceId = localStorage.getItem(DEVICE_ID_KEY)
     if (!deviceId) {
       try {
@@ -77,7 +89,18 @@ export function WebAccessPage() {
     setState('pending')
     pollRef.current = setInterval(checkStatus, POLL_INTERVAL_MS)
     checkStatus()
-  }, [checkStatus])
+  }, [checkStatus, stopPolling])
+
+  // Auto-retry countdown on a connection error: tick once a second, retry at 0.
+  useEffect(() => {
+    if (state !== 'error') return
+    if (retryIn <= 0) {
+      start()
+      return
+    }
+    const t = setTimeout(() => setRetryIn((n) => n - 1), 1000)
+    return () => clearTimeout(t)
+  }, [state, retryIn, start])
 
   useEffect(() => {
     if (!startedRef.current) {
@@ -90,7 +113,7 @@ export function WebAccessPage() {
 
   return (
     <div className="web-access">
-      <div className="web-access__card">
+      <div className="web-access__card" role="status" aria-live="polite">
         <div className="web-access__brand">
           <div className="brand-mark">
             <Icon name="play" w={22} />
@@ -99,44 +122,58 @@ export function WebAccessPage() {
             Red<b>Stream</b>
           </div>
         </div>
-        {state === 'requesting' && <div className="spinner" />}
-        {state === 'pending' && (
+        {state === 'requesting' && (
           <>
             <div className="spinner" />
-            <h1 className="text-title-lg">Zugriff angefragt</h1>
-            <p className="text-body-lg web-access__text">
-              Ein Administrator muss diesen Browser auf dem Server freigeben, bevor es weitergeht.
+            <p className="web-access__sub">Zugriff wird angefragt …</p>
+          </>
+        )}
+        {state === 'pending' && (
+          <>
+            <h1 className="web-access__title">Zugriff angefragt</h1>
+            <p className="web-access__sub">
+              Gib diesen Browser auf dem Server frei. Diese Seite wechselt automatisch weiter.
             </p>
             {code && (
               <>
-                <p className="text-body-md web-access__text">Bestätigungscode</p>
-                <div className="web-access__pin">{code}</div>
+                <p className="web-access__label">Bestätigungscode</p>
+                <div className="web-access__pin" aria-label={`Bestätigungscode ${code}`}>
+                  {code}
+                </div>
               </>
             )}
+            <p className="web-access__label">Im Server-Terminal:</p>
             <pre className="web-access__code">
-              aniworld --web-requests{'\n'}aniworld --web-approve &lt;ID&gt;
+              <b>$</b> aniworld --web-requests{'\n'}
+              <b>$</b> aniworld --web-approve &lt;ID&gt;
             </pre>
+            <div className="web-access__wait">
+              <div className="spinner" />
+              <span>{offline ? 'Server nicht erreichbar – ich versuche es weiter …' : 'Warte auf Freigabe …'}</span>
+            </div>
           </>
         )}
         {state === 'denied' && (
           <>
             <div className="web-access__icon web-access__icon--error">✕</div>
-            <h1 className="text-title-lg">Zugriff verweigert</h1>
-            <p className="text-body-lg web-access__text">
-              Der Administrator hat diese Anfrage abgelehnt oder widerrufen.
+            <h1 className="web-access__title">Zugriff verweigert</h1>
+            <p className="web-access__sub">
+              Die Anfrage wurde abgelehnt, ist abgelaufen oder wurde widerrufen. Frage eine neue Freigabe an.
             </p>
-            <button type="button" className="btn btn-primary" onClick={start}>
-              Erneut anfragen
+            <button type="button" className="btn btn-primary is-foc" onClick={start} autoFocus>
+              Neu anfragen
             </button>
           </>
         )}
         {state === 'error' && (
           <>
             <div className="web-access__icon web-access__icon--error">!</div>
-            <h1 className="text-title-lg">Verbindungsfehler</h1>
-            <p className="text-body-lg web-access__text">Der Server konnte nicht erreicht werden.</p>
-            <button type="button" className="btn btn-primary" onClick={start}>
-              Erneut versuchen
+            <h1 className="web-access__title">Verbindungsfehler</h1>
+            <p className="web-access__sub">
+              Der Server konnte nicht erreicht werden. Neuer Versuch in {retryIn} s.
+            </p>
+            <button type="button" className="btn btn-primary is-foc" onClick={start} autoFocus>
+              Jetzt erneut versuchen
             </button>
           </>
         )}

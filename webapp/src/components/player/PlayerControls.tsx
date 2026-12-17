@@ -91,6 +91,18 @@ export function languageLabel(lang: string): string {
   return LANGUAGE_LABELS[lang] ?? lang
 }
 
+/** Split a language key into `[what you hear/read, detail]` — e.g.
+ * `['Deutsch', 'Synchronisiert']` or `['Japanisch', 'deutsche Untertitel']`. */
+const LANGUAGE_PARTS: Record<string, [string, string]> = {
+  'German Dub': ['Deutsch', 'Synchronisiert'],
+  'English Dub': ['Englisch', 'Synchronisiert'],
+  'German Sub': ['Japanisch', 'deutsche Untertitel'],
+  'English Sub': ['Japanisch', 'englische Untertitel'],
+}
+export function languageParts(lang: string): [string, string] {
+  return LANGUAGE_PARTS[lang] ?? [lang, '']
+}
+
 const VOLUME_KEY = 'rstv_volume'
 function loadStoredVolume(): number {
   try {

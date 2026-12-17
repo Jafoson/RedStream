@@ -19,21 +19,36 @@ function AvatarButton({
   color,
   initial,
   label,
+  managing,
   onClick,
 }: {
   col: number
   color: string
   initial: string
   label: string
+  managing: boolean
   onClick: () => void
 }) {
   const { isFocused, onHover } = useCellFocus(0, col)
   return (
-    <button type="button" className={'profile-avatar' + (isFocused ? ' is-foc' : '')} onMouseEnter={onHover} onClick={onClick}>
+    <button
+      type="button"
+      className={'profile-avatar' + (isFocused ? ' is-foc' : '') + (managing ? ' is-managing' : '')}
+      onMouseEnter={onHover}
+      onClick={onClick}
+      aria-label={managing ? `${label} bearbeiten` : label}
+    >
       <span className="profile-avatar__circle" style={{ background: color }}>
         {initial}
+        {managing && (
+          <span className="profile-avatar__edit" aria-hidden="true">
+            ✎
+          </span>
+        )}
       </span>
-      <span className="text-body-md">{label}</span>
+      <span className="profile-avatar__name">{label}</span>
+      {isFocused && !managing && <span className="profile-avatar__cta">▶ Starten</span>}
+      {isFocused && managing && <span className="profile-avatar__cta">✎ Bearbeiten</span>}
     </button>
   )
 }
@@ -81,7 +96,10 @@ export function ProfileSelectPage() {
           Red<b>Stream</b>
         </div>
       </div>
-      <h1 className="text-display-md">Wer schaut?</h1>
+      <h1 className="profile-select__title">Wer schaut?</h1>
+      {profiles && profiles.length === 0 && (
+        <p className="profile-select__hint">Lege dein erstes Profil an, um Fortschritt und Meine Liste zu speichern.</p>
+      )}
 
       <div className="profile-select__grid">
         {profiles?.map((p, i) => (
@@ -91,20 +109,28 @@ export function ProfileSelectPage() {
             color={p.avatar_color}
             initial={p.name.charAt(0).toUpperCase()}
             label={p.name}
+            managing={managing}
             onClick={() => (managing ? setEditing(p) : selectProfile(p.id))}
           />
         ))}
-        <AvatarButton col={count - 1} color="var(--panel-2)" initial="+" label="Hinzufügen" onClick={() => setEditing('new')} />
+        <AvatarButton
+          col={count - 1}
+          color="var(--panel-2)"
+          initial="+"
+          label="Hinzufügen"
+          managing={false}
+          onClick={() => setEditing('new')} />
       </div>
 
       <button
         type="button"
-        className={'filter' + (manageFocused ? ' is-foc' : '')}
+        className={'filter profile-select__manage' + (managing ? ' on' : '') + (manageFocused ? ' is-foc' : '')}
         onMouseEnter={onManageHover}
         onClick={() => setManaging((m) => !m)}
       >
-        {managing ? 'Fertig' : 'Profile verwalten'}
+        {managing ? '✓ Fertig' : 'Profile verwalten'}
       </button>
+      {managing && <p className="profile-select__hint">Profil auswählen, um es zu bearbeiten.</p>}
 
       {editing && (
         <ProfileEditDialog
@@ -151,18 +177,35 @@ function ProfileEditDialog({
   return (
     <Modal title={profile ? 'Profil bearbeiten' : 'Profil hinzufügen'} onClose={onClose}>
       <div className="profile-edit">
-        <input className="text-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" autoFocus />
-        <div className="profile-edit__swatches">
+        <input
+          className="text-input"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') save()
+          }}
+          placeholder="Name"
+          aria-label="Name"
+          maxLength={40}
+          autoFocus
+        />
+        <div className="profile-edit__swatches" role="radiogroup" aria-label="Farbe">
           {AVATAR_COLORS.map((c) => (
             <button
               key={c}
               type="button"
               className={`profile-edit__swatch${color === c ? ' profile-edit__swatch--active' : ''}`}
               style={{ background: c }}
+              role="radio"
+              aria-checked={color === c}
+              aria-label={`Farbe ${c}`}
               onClick={() => setColor(c)}
-            />
+            >
+              {color === c ? '✓' : ''}
+            </button>
           ))}
         </div>
+        <div className="profile-edit__label">Standard-Sprache</div>
         <div className="filters" style={{ padding: 0 }}>
           {LANGUAGES.map((lang) => (
             <button
@@ -181,7 +224,7 @@ function ProfileEditDialog({
               Löschen
             </button>
           )}
-          <button type="button" className="btn btn-primary" onClick={save}>
+          <button type="button" className="btn btn-primary" onClick={save} disabled={!name.trim()}>
             Speichern
           </button>
         </div>

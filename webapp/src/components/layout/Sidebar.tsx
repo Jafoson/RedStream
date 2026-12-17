@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { SIDEBAR_ITEMS, type NavTab } from '../../navigation/tabs'
 import { useFocusEngine } from '../../tv/FocusEngine'
+import { useFormFactor } from '../../styles/useFormFactor'
 import { Icon } from './icons'
 import './Sidebar.css'
 
@@ -12,11 +13,12 @@ export interface SidebarProps {
 
 export function Sidebar({ active, onSelect, onProfileSwitch }: SidebarProps) {
   const { focus, setFocus } = useFocusEngine()
+  const form = useFormFactor()
   const [hovered, setHovered] = useState(false)
-  // Expanded whenever it has D-pad/keyboard focus, or the mouse is over it —
-  // matches the native Flutter app's RsSidebar (collapsed icon rail that
-  // only expands on focus/hover).
-  const expanded = focus.region === 'sidebar' || hovered
+  // PC keeps the sidebar permanently open (mockup: a persistent 232px nav).
+  // TV stays an icon rail and expands as an overlay on D-pad focus or hover
+  // (mockup: no layout jump), matching the native app's RsSidebar.
+  const expanded = form === 'pc' || focus.region === 'sidebar' || hovered
 
   function activate(item: (typeof SIDEBAR_ITEMS)[number]) {
     if (item.tab === 'profile-switch') onProfileSwitch()
