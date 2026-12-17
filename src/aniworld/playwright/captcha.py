@@ -85,6 +85,9 @@ _WIDGETS_JS = """() => {
             modal: found.every(inModal)});
     }
     for (const input of document.querySelectorAll('input[type="checkbox"]')) {
+        // ALTCHA drives its own checkbox through widget.verify(); clicking it as
+        // a generic checkbox only hits the ad overlay that covers the widget.
+        if (input.closest('altcha-widget')) continue;
         const label = [...(input.labels || [])].map(el => el.textContent).join(' ');
         if (!input.disabled && /robot|roboter|human|mensch|captcha/i.test(label)) {
             widgets.push({kind: 'checkbox', ready: input.checked, modal: inModal(input)});
