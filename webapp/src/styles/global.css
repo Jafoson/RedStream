@@ -104,8 +104,9 @@ input {
   color: #fff;
 }
 .btn-primary.is-foc {
-  transform: scale(1.05);
-  box-shadow: 0 12px 34px color-mix(in srgb, var(--accent) 55%, transparent);
+  transform: scale(var(--focus-scale));
+  /* Accent surface: white inner ring so the focus stays readable on it. */
+  box-shadow: 0 0 0 3px #fff, var(--focus-shadow);
   background: var(--accent-2);
 }
 .btn-ghost {
@@ -117,8 +118,8 @@ input {
   background: color-mix(in srgb, var(--accent) 30%, rgba(255, 255, 255, 0.12));
 }
 .btn-ghost.is-foc {
-  transform: scale(1.05);
-  box-shadow: 0 0 0 2px #fff;
+  transform: scale(var(--focus-scale));
+  box-shadow: var(--focus-shadow);
   background: rgba(255, 255, 255, 0.2);
 }
 
@@ -139,8 +140,8 @@ input {
   border-color: #fff;
 }
 .filter.is-foc {
-  box-shadow: 0 0 0 2px var(--accent);
-  transform: translateY(-2px);
+  box-shadow: var(--focus-shadow);
+  transform: translateY(-2px) scale(1.03);
   color: #fff;
 }
 .filter.is-foc.on {
@@ -181,8 +182,8 @@ input {
   transition: box-shadow 0.14s, transform 0.14s;
 }
 .back-btn.is-foc {
-  box-shadow: 0 0 0 2px var(--accent);
-  transform: scale(1.04);
+  box-shadow: var(--focus-shadow);
+  transform: scale(var(--focus-scale));
 }
 .back-btn svg {
   width: 18px;
@@ -353,4 +354,81 @@ input {
   to {
     transform: rotate(360deg);
   }
+}
+
+/* ── Form-factor density ────────────────────────────────────────────────────
+   The shared components above are the "middle" size; the TV gets the 10-foot
+   scale and PC the denser desktop one (mockups/tv.html, pc.html). */
+
+html[data-form='tv'] .btn {
+  height: var(--tv-btn-h);
+  padding: 0 42px;
+  font-size: 21px;
+}
+html[data-form='tv'] .btn svg {
+  width: 26px;
+  height: 26px;
+}
+html[data-form='tv'] .filter {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tv-chip-h);
+  padding: 0 28px;
+  font-size: 20px;
+}
+html[data-form='tv'] .back-btn {
+  height: 64px;
+  padding: 0 24px;
+  font-size: 20px;
+}
+html[data-form='tv'] .text-input {
+  height: 72px;
+  padding: 0 24px;
+  font-size: 24px;
+  border-radius: 18px;
+}
+html[data-form='tv'] .text-body-lg {
+  font-size: 24px;
+}
+html[data-form='tv'] .text-body-md {
+  font-size: 18px;
+}
+html[data-form='tv'] .text-title-lg {
+  font-size: 32px;
+}
+html[data-form='tv'] .text-title-md {
+  font-size: 24px;
+}
+html[data-form='tv'] .text-label-sm {
+  font-size: 14px;
+}
+html[data-form='tv'] .section-title {
+  font-size: 34px;
+}
+html[data-form='tv'] .grid-eyebrow {
+  font-size: 18px;
+}
+html[data-form='tv'] .grid-sub {
+  font-size: 22px;
+}
+
+html[data-form='pc'] .btn {
+  height: 46px;
+  padding: 0 22px;
+  font-size: 15px;
+}
+html[data-form='pc'] .filter {
+  padding: 8px 16px;
+  font-size: 14px;
+}
+html[data-form='pc'] .back-btn {
+  height: 42px;
+  font-size: 14px;
+}
+html[data-form='pc'] .text-input {
+  height: 46px;
+  font-size: 15px;
+}
+html[data-form='pc'] .section-title {
+  font-size: 22px;
 }

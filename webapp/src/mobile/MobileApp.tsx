@@ -5,7 +5,7 @@
 import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
 import { DownloadPlayPage } from '../pages/DownloadPlayPage'
 import { PlayerPage } from '../pages/PlayerPage'
-import { CastProvider } from './CastContext'
+import { CastProvider, useCast } from './CastContext'
 import { CastSheet, M_TABS, MToastProvider, RemoteBar, TabBar, type MTab } from './components'
 import { BrowseScreen } from './screens/BrowseScreen'
 import { DetailScreen } from './screens/DetailScreen'
@@ -38,10 +38,14 @@ function Chrome() {
   const location = useLocation()
   const [params] = useSearchParams()
   const inPlayer = ['/abspielen', '/watch', '/download-play'].includes(location.pathname)
+  // The series page swaps the tab bar for its sticky "Weiterschauen" button.
+  const inDetail = location.pathname === '/serie'
   const tab = location.pathname === '/' ? ((params.get('tab') as MTab) || 'start') : null
+  const cast = useCast()
+  const mini = !!cast.target && !inPlayer
 
   return (
-    <div className={'m-app' + (inPlayer ? ' m-app--player' : '')}>
+    <div className={'m-app' + (inPlayer ? ' m-app--player' : '') + (inDetail ? ' m-app--detail' : '') + (mini ? ' m-app--mini' : '')}>
       <main className="m-main" key={location.pathname + location.search}>
         <Routes>
           <Route path="/" element={<Tabs />} />
@@ -56,7 +60,7 @@ function Chrome() {
       {!inPlayer && (
         <footer className="m-bottom">
           <RemoteBar />
-          <TabBar active={tab} />
+          {!inDetail && <TabBar active={tab} />}
         </footer>
       )}
       <CastSheet />

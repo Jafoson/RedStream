@@ -15,7 +15,9 @@
   margin: 0 auto;
   max-width: 1180px;
   color: var(--accent);
-  transition: box-shadow 0.14s, border-color 0.14s;
+  transition:
+    box-shadow 0.14s,
+    border-color 0.14s;
 }
 .kb-query:focus-within {
   box-shadow: 0 0 0 2px var(--accent);
@@ -84,4 +86,103 @@
   font-size: 21px;
   font-weight: 700;
   color: var(--muted);
+}
+.search-layout {
+  display: flex;
+  align-items: flex-start;
+  padding: 18px var(--gutter-x);
+  gap: 30px;
+}
+.search-matches {
+  flex: 1;
+  min-width: 0;
+}
+.search-matches .results-grid,
+.search-matches .results-head {
+  padding-inline: 0;
+}
+.search-keys {
+  width: 35%;
+  position: sticky;
+  top: 24px;
+}
+.search-keys div {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.search-layout aside button,
+.search-best {
+  background: var(--panel-2);
+  border-radius: var(--radius-sm);
+  font-weight: 700;
+}
+.search-keys button {
+  flex: 1;
+  height: clamp(44px, 6vh, 78px);
+  font-size: var(--tv-body);
+}
+.search-keys div:last-child button:first-child {
+  flex: 2;
+}
+.search-layout aside button:hover,
+.search-best:hover {
+  background: var(--panel-3);
+}
+.search-layout aside button.is-foc,
+.search-best.is-foc {
+  box-shadow: var(--focus-shadow);
+  transform: scale(var(--focus-scale));
+}
+.search-history {
+  order: 1;
+  width: 20%;
+  background: var(--panel);
+  padding: 16px;
+  border-radius: var(--radius);
+}
+.search-history h2 {
+  font-size: 17px;
+  margin: 0 0 12px;
+}
+.search-history button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 12px;
+  margin-top: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-best {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 22px;
+  padding: 18px;
+  font-size: 26px;
+}
+.search-best img {
+  width: 86px;
+  height: 120px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+}
+.search-best small {
+  display: block;
+  color: var(--accent);
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  margin-bottom: 8px;
+}
+html[data-form='pc'] .kb-query {
+  height: 54px;
+  font-size: 20px;
+  max-width: none;
+}
+html[data-form='tv'] .search-wrap {
+  padding-top: 18px;
 }

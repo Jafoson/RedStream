@@ -1,6 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { useQueryClient } from '@tanstack/react-query'
+import { createPortal } from 'react-dom'
+import { Glyph } from '../components/player/playerGlyphs'
+import { useFormFactor } from '../styles/useFormFactor'
+import { getEpisodes, getSeasons } from '../api/series'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { HlsPlayer } from '../components/player/HlsPlayer'
 import { PlayerControls } from '../components/player/PlayerControls'
 import {
@@ -29,6 +33,7 @@ const COMPLETED_THRESHOLD = 0.9
 const RESUME_MIN_SECONDS = 30
 
 export function PlayerPage() {
+  const form = useFormFactor()
   const { state } = useLocation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -506,6 +511,140 @@ export function PlayerPage() {
         currentLanguage={s.language}
         onLanguage={switchLanguage}
       />
+      {form === 'pc' && <DesktopTools state={s} root={containerRef} skip={skipTimes} />}
     </div>
   )
+}
+
+// Mount additions inside the shared chrome so its visibility timer and
+// fullscreen container also govern the desktop controls.
+function DesktopTools({ state: s, root, skip }: {
+  state: PlayerState
+  root: React.RefObject<HTMLDivElement | null>
+  skip: SkipTimes | null
+}) {
+  const navigate = useNavigate()
+  const [bar, setBar] = useState<HTMLElement | null>(null)
+  const [track, setTrack] = useState<HTMLElement | null>(null)
+  const [duration, setDuration] = useState(0)
+  const [hover, setHover] = useState<number | null>(null)
+  const [open, setOpen] = useState(false)
+  const [notice, setNotice] = useState('')
+  const panel = useRef<HTMLDialogElement>(null)
+  const episodes = useQuery({
+    queryKey: ['player-season', s.seriesUrl, s.season],
+    enabled: open,
+    queryFn: async () => {
+      const seasons = await getSeasons(s.seriesUrl)
+      const season = seasons.find(item => item.season_number === s.season)
+      return season ? getEpisodes(season.url) : []
+    },
+  })
+
+  useLayoutEffect(() => {
+    const host = root.current!
+    const video = host.querySelector('video')!
+    const scrub = host.querySelector<HTMLElement>('.pl-track-wrap')!
+    setBar(host.querySelector('.pl-controls'))
+    setTrack(scrub)
+    const update = () => setDuration(Number.isFinite(video.duration) ? video.duration : 0)
+    const move = (event: MouseEvent) => {
+      const rect = scrub.getBoundingClientRect()
+      setHover(Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)))
+    }
+    const leave = () => setHover(null)
+    update()
+    video.addEventListener('durationchange', update)
+    scrub.addEventListener('mousemove', move)
+    scrub.addEventListener('mouseleave', leave)
+    return () => {
+      video.removeEventListener('durationchange', update)
+      scrub.removeEventListener('mousemove', move)
+      scrub.removeEventListener('mouseleave', leave)
+    }
+  }, [root])
+
+  useEffect(() => {
+    if (!notice) return
+    const id = setTimeout(() => setNotice(''), 3500)
+    return () => clearTimeout(id)
+  }, [notice])
+
+  useLayoutEffect(() => {
+    const host = root.current!
+    const actions: Record<string, string> = {
+      j: '.pl-cmain button:first-child', k: '.play', l: '.pl-cmain button:last-child',
+      m: '.pl-vol-btn', c: '.pl-lang-btn', f: '.pl-topright button', n: '.pl-cside > button',
+    }
+    function key(event: KeyboardEvent) {
+      if (panel.current?.open) {
+        event.stopImmediatePropagation()
+        return
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey || host.querySelector('.pl-lang-menu')) return
+      const k = event.key.toLowerCase()
+      const selector = actions[k]
+      if (!selector) return
+      event.preventDefault()
+      if (!event.repeat || k === 'j' || k === 'l') host.querySelector<HTMLButtonElement>(selector)?.click()
+    }
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
+  }, [root])
+
+  async function external(mode: 'pip' | 'cast') {
+    const video = root.current!.querySelector('video')!
+    try {
+      if (mode === 'cast') await video.remote.prompt()
+      else if (document.pictureInPictureElement) await document.exitPictureInPicture()
+      else await video.requestPictureInPicture()
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return
+      setNotice(mode === 'pip' ? 'Bild-in-Bild ist nicht verfügbar.' : 'Kein Cast-Gerät verfügbar.')
+    }
+  }
+
+  const seconds = Math.floor((hover ?? 0) * duration)
+  return <>
+    {bar && createPortal(<div className="desktop-actions">
+      <button title="Folgen" aria-label="Folgen" onClick={() => {
+        setOpen(true)
+        panel.current?.showModal()
+      }}><Glyph name="eps" /></button>
+      <button title="Bild-in-Bild" aria-label="Bild-in-Bild" onClick={() => external('pip')}><Glyph name="pip" /></button>
+      <button title="Cast" aria-label="Cast" onClick={() => external('cast')}>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M3 9V5h18v14h-7M2 12a9 9 0 0 1 9 9M2 16a5 5 0 0 1 5 5M2 20h1v1" />
+        </svg>
+      </button>
+    </div>, bar)}
+    {track && duration > 0 && createPortal(<>
+      {[skip?.op, skip?.ed].map((part, i) => part && part.start < duration &&
+        <span key={i} className="chapter-mark" title={i ? 'Abspann' : 'Opening'}
+          style={{ left: (part.start / duration) * 100 + '%' }} />)}
+      {hover !== null && <span className="hover-clock" style={{ left: hover * 100 + '%' }}>
+        {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
+      </span>}
+    </>, track)}
+    {notice && <div role="status" className="player-notice">{notice}</div>}
+    <dialog ref={panel} className="episode-panel" aria-label="Folgen" onClose={() => setOpen(false)}>
+      <button className="btn btn-ghost" onClick={() => panel.current?.close()}>Schließen · Esc</button>
+      <h2>{s.seriesTitle}</h2>
+      <p>Staffel {s.season}</p>
+      {episodes.isPending ? 'Folgen werden geladen…' : !episodes.data?.length ? 'Keine Folgen verfügbar.' :
+        episodes.data.map(ep => <button key={ep.url} aria-current={ep.url === s.episodeUrl}
+          onClick={() => {
+            panel.current?.close()
+            if (ep.url === s.episodeUrl || !claimNavigation()) return
+            const state: DownloadPlayState = {
+              seriesUrl: s.seriesUrl, seriesTitle: s.seriesTitle, season: s.season,
+              episodeUrl: ep.url, episodeNumber: ep.episode_number, episodeTitle: ep.title_de || ep.title_en,
+              absoluteEpisodeNumber: ep.absolute_episode_number, language: s.language,
+              provider: s.provider, customPathId: s.customPathId,
+            }
+            navigate('/download-play', { replace: true, state })
+            releaseNavigation()
+          }}>Folge {ep.episode_number} · {ep.title_de || ep.title_en || s.seriesTitle}</button>)}
+    </dialog>
+  </>
 }

@@ -17,6 +17,20 @@
   flex-basis: var(--sidebar-w);
 }
 
+/* TV: the expanded sidebar floats over the content instead of pushing it
+   (mockup: "Sidebar als Overlay – kein Layout-Springen"). PC keeps it in
+   flow — both of its widths are 232px, so it never changes anyway. */
+html[data-form='tv'] .sidebar--expanded {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--sidebar-w);
+  flex-basis: var(--sidebar-w);
+  z-index: 30;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65);
+}
+
 /* Below this width (see styles/breakpoints.ts's SIDEBAR_BREAKPOINT, 1023px)
    the device is touch-primary — MobileNav's bottom bar takes over instead.
    Sidebar stays mounted (Shell.tsx never conditionally unmounts it), just

@@ -5,10 +5,11 @@
 // progress in the meantime.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { findDownloadedFolder, getLibrary } from '../api/library'
 import { getStreamUrl } from '../api/stream'
-import { findNextEpisodeAfter, getPreferredLanguage, setSeriesLanguage } from '../api/series'
+import { useSuspendFocusEngine } from '../tv/FocusEngine'
+import { getProviders, findNextEpisodeAfter, getPreferredLanguage, setSeriesLanguage } from '../api/series'
 import { cancelQueueItem, enqueueDownload, findQueueItemByEpisode, getQueue, type QueueItem } from '../api/queue'
 import { isDirectStreamEnabled, resolveLiveStream, type LiveKind } from '../api/live'
 import { useVerifying } from '../api/captchaStore'
@@ -29,6 +30,14 @@ export function DownloadPlayPage() {
   const [status, setStatus] = useState<'resolving' | 'streaming' | 'queued' | 'downloading' | 'failed'>('resolving')
   // True while the server's browser is solving a site verification for this resolve.
   const verifying = useVerifying()
+  useSuspendFocusEngine()
+  const page = useRef<HTMLDivElement>(null)
+  const [choosing, setChoosing] = useState(false)
+  const providers = useQuery({
+    queryKey: ['providers', s?.episodeUrl],
+    queryFn: () => getProviders(s!.episodeUrl),
+    enabled: !!s && status === 'failed',
+  })
   // Shown once direct streaming was tried and didn't work for this episode.
   const [streamUnavailable, setStreamUnavailable] = useState(false)
   const [percent, setPercent] = useState<number | null>(null)
@@ -128,6 +137,7 @@ export function DownloadPlayPage() {
     startedRef.current = s
     stoppedRef.current = false
     queueIdRef.current = null
+    setChoosing(false)
     setStatus('resolving')
     setStreamUnavailable(false)
     setPercent(null)
@@ -139,14 +149,17 @@ export function DownloadPlayPage() {
       const id = queueIdRef.current
       if (id === null) return
       const { items, ffmpeg_progress } = await getQueue()
+      if (liveAbort.signal.aborted) return
       const item = items.find((i: QueueItem) => i.id === id)
       if (!item) return
       if (item.status === 'completed') {
+        await queryClient.invalidateQueries({ queryKey: ['library'] })
+        if (liveAbort.signal.aborted) return
+        if (!await tryResolveFromLibrary()) setStatus('failed')
         stop()
-        await tryResolveFromLibrary()
       } else if (item.status === 'failed' || item.status === 'cancelled') {
         stop()
-        if (!stoppedRef.current) setStatus('failed')
+        setStatus('failed')
       } else if (item.status === 'running') {
         setStatus('downloading')
         const progress =
@@ -203,6 +216,7 @@ export function DownloadPlayPage() {
       // A language switch from the player must not land on a downloaded file:
       // the library can't tell which language that file is in.
       const [, found] = await Promise.all([resolvePromise, s!.languageSwitch ? null : findFolderInLibrary()])
+      if (liveAbort.signal.aborted) return
       if (found) {
         goToPlayer(found.folder, found.streamUrl)
         return
@@ -261,8 +275,13 @@ export function DownloadPlayPage() {
       }, LIBRARY_POLL_MS)
     }
 
-    start()
-    return stop
+    start().catch(() => {
+      if (!liveAbort.signal.aborted) setStatus('failed')
+    })
+    return () => {
+      startedRef.current = null
+      stop()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s])
 
@@ -282,7 +301,7 @@ export function DownloadPlayPage() {
     return () => clearNowPlaying(info)
   }, [s])
 
-  async function handleCancel() {
+  const handleCancel = useCallback(async () => {
     if (queueIdRef.current !== null) {
       try {
         await cancelQueueItem(queueIdRef.current, true)
@@ -291,7 +310,30 @@ export function DownloadPlayPage() {
       }
     }
     navigate(-1)
-  }
+  }, [navigate])
+
+  useEffect(() => {
+    const buttons = Array.from(page.current?.querySelectorAll('button') ?? [])
+    const first = buttons[1] ?? buttons[0]
+    first?.focus()
+    function key(event: KeyboardEvent) {
+      if (event.altKey || event.ctrlKey || event.metaKey) return
+      if (event.key === 'Escape' || event.key === 'Backspace') {
+        event.preventDefault()
+        if (choosing) setChoosing(false)
+        else void handleCancel()
+      } else if (event.key.startsWith('Arrow') && buttons.length) {
+        event.preventDefault()
+        const direction = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+        buttons[(index + direction + buttons.length) % buttons.length].focus()
+      } else if (event.key.toLowerCase() === 'r' && status === 'failed' && !choosing) {
+        first?.click()
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [status, choosing, handleCancel, providers.data])
 
   if (!s) {
     navigate('/', { replace: true })
@@ -299,11 +341,11 @@ export function DownloadPlayPage() {
   }
 
   return (
-    <div className="download-play">
+    <div className="download-play" ref={page}>
       <button type="button" className="back-btn download-play__back" onClick={handleCancel}>
         Zurück
       </button>
-      <div className="download-play__body">
+      <div className="download-play__body" aria-live="polite">
         <h1 className="text-title-lg">{s.seriesTitle}</h1>
         <p className="text-body-md">
           S{String(s.season).padStart(2, '0')}E{String(s.episodeNumber).padStart(2, '0')}
@@ -317,12 +359,21 @@ export function DownloadPlayPage() {
           </p>
         ) : (
           <>
-            <div className="download-play__progress">
+            <ol className="resolve-steps">
+              {['Mediathek und Sprache prüfen', streamUnavailable || s.forceDownload ? 'Download anfordern' : 'Quelle ermitteln',
+                'Wiedergabe vorbereiten'].map((label, index) => {
+                const step = status === 'resolving' ? 0 : status === 'downloading' ? 2 : 1
+                return <li key={label} aria-current={index === step ? 'step' : undefined}>
+                  <b>{index < step ? '✓' : index + 1}</b>{label}
+                </li>
+              })}
+            </ol>
+            {percent !== null && <div className="download-play__progress">
               <div className="download-play__progress-fill" style={{ width: `${percent ?? 0}%` }} />
-            </div>
+            </div>}
             <p className="download-play__status">
               {status === 'resolving' && 'Wird aufgelöst…'}
-              {status === 'streaming' && 'Stream wird vorbereitet…'}
+              {status === 'streaming' && `${s.provider || 'Anbieter'} · Stream-Adresse wird aufgelöst…`}
               {status === 'queued' && 'In der Warteschlange…'}
               {status === 'downloading' && `Lädt herunter… ${percent !== null ? `${Math.round(percent)}%` : ''}`}
             </p>
@@ -334,7 +385,16 @@ export function DownloadPlayPage() {
             )}
           </>
         )}
-        {status === 'failed' && s.languageSwitch && (
+        {status === 'failed' && <div className="resolve-actions">
+          {choosing ? <>
+            {(providers.data?.[resolvedRef.current.language] ?? []).map(provider =>
+              <button key={provider} className="btn btn-ghost" onClick={() =>
+                navigate('/download-play', { replace: true, state: { ...s, provider } })}>{provider}</button>)}
+            <button className="btn btn-ghost" onClick={() => setChoosing(false)}>Abbrechen</button>
+          </> : <>
+          <button className="btn btn-primary" onClick={() =>
+            navigate('/download-play', { replace: true, state: { ...s } })}>Erneut versuchen · R</button>
+          {s.languageSwitch && (
           <button
             type="button"
             className="btn btn-primary"
@@ -347,11 +407,12 @@ export function DownloadPlayPage() {
             In „{languageLabel(s.languageSwitch.previousLanguage)}“ weiterschauen
           </button>
         )}
-        {status === 'failed' && !s.languageSwitch && (
-          <button type="button" className="btn btn-primary" onClick={() => navigate(-1)}>
-            Zurück
-          </button>
-        )}
+          {!s.languageSwitch && ((providers.data?.[resolvedRef.current.language] ?? []).some(p => p !== s.provider)
+            ? <button className="btn btn-ghost" onClick={() => setChoosing(true)}>Anbieter wählen</button>
+            : <button className="btn btn-ghost" onClick={() => navigate('/detail?url=' + encodeURIComponent(s.seriesUrl), { replace: true })}>Zur Serie</button>)}
+          <button className="btn btn-ghost" onClick={() => navigate(-1)}>Zurück</button>
+          </>}
+        </div>}
       </div>
     </div>
   )
