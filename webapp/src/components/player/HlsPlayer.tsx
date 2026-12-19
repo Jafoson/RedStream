@@ -2,6 +2,7 @@
 // but exposes the raw <video> element via ref instead of owning its own UI —
 // this app's PlayerControls builds a fully custom overlay (controls={false}).
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
+import { shareStreamUrl } from '../../api/stream'
 import { authHeaders } from '../../api/client'
 
 export interface HlsPlayerProps {
@@ -11,13 +12,14 @@ export interface HlsPlayerProps {
   /** Let the browser play HLS itself when it can (Safari) — needed for
    * AirPlay; `src` must then work without an auth header (relay or share URL). */
   native?: boolean
+  protectedPlaylist?: boolean
   onLoadedMetadata?: () => void
   /** Playback can't continue (hls.js fatal error / media error). */
   onFatalError?: (reason: string) => void
 }
 
 export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(function HlsPlayer(
-  { src, kind = 'hls', native = false, onLoadedMetadata, onFatalError },
+  { src, kind = 'hls', native = false, protectedPlaylist = false, onLoadedMetadata, onFatalError },
   ref,
 ) {
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -93,7 +95,7 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(function H
         let networkRetries = 0
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal) return
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 1) {
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hls.levels.length && networkRetries < 1) {
             networkRetries += 1
             hls.startLoad()
             return
@@ -107,20 +109,29 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(function H
         })
         hls.loadSource(src)
         hls.attachMedia(video)
-      } else {
-        // Very old browsers with neither hls.js (MSE) nor auth-header
-        // support — only works when the stream endpoint happens to be
-        // reachable without one.
+      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        // Native TV players cannot send the library's Authorization header.
+        if (protectedPlaylist) {
+          return shareStreamUrl(src).then(url => {
+            if (!cancelled) video.src = url
+          })
+        }
         video.src = src
+      } else {
+        onFatalErrorRef.current?.('HLS unsupported')
       }
+    }).catch(() => {
+      if (!cancelled) onFatalErrorRef.current?.('HLS startup failed')
     })
 
     return () => {
       cancelled = true
       video.removeEventListener('error', onMediaError)
       hlsInstance?.destroy()
+      video.removeAttribute('src')
+      video.load()
     }
-  }, [src, kind, native])
+  }, [src, kind, native, protectedPlaylist])
 
   return (
     <video

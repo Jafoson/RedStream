@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import { Glyph } from '../components/player/playerGlyphs'
@@ -41,6 +41,8 @@ export function PlayerPage() {
 
   const videoRef = useRef<HTMLVideoElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const [needsPlay, setNeedsPlay] = useState(false)
+  const [failed, setFailed] = useState(false)
   const [streamUrl, setStreamUrl] = useState<string | null>(null)
   const [skipTimes, setSkipTimes] = useState<SkipTimes | null>(null)
   const [thumbnails, setThumbnails] = useState<ThumbnailMeta | null>(null)
@@ -61,6 +63,11 @@ export function PlayerPage() {
     // just new location.state) — without resetting these, a ref left over
     // from the *previous* episode would silently make this one skip its own
     // resume-position/next-segment-prefetch behavior.
+    setFailed(false)
+    setNeedsPlay(false)
+    resumePositionRef.current = 0
+    setSkipTimes(null)
+    setThumbnails(null)
     resumeAppliedRef.current = false
     streamFallbackRef.current = false
     nextSegmentPrefetchedRef.current = false
@@ -75,10 +82,12 @@ export function PlayerPage() {
     if (s.streamUrl) {
       setStreamUrl(s.streamUrl)
     } else {
+      setStreamUrl(null)
       getStreamUrl({ folder: s.folder, season: s.season, episode: s.episodeNumber, customPathId: s.customPathId }).then(
         (url) => {
           if (!cancelled) setStreamUrl(url)
         },
+        () => { if (!cancelled) setFailed(true) },
       )
     }
 
@@ -93,7 +102,7 @@ export function PlayerPage() {
 
     getEpisodeProgress(s.episodeUrl)
       .then((p) => {
-        if (p && !p.completed && p.position_seconds > RESUME_MIN_SECONDS) {
+        if (!cancelled && p && !p.completed && p.position_seconds > RESUME_MIN_SECONDS) {
           resumePositionRef.current = p.position_seconds
         }
       })
@@ -118,7 +127,7 @@ export function PlayerPage() {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [s?.folder, s?.season, s?.episodeNumber])
+  }, [s?.folder, s?.season, s?.episodeNumber, s?.episodeUrl, s?.streamUrl, s?.language])
 
   // Tell the cast heartbeat (cast/CastReceiver.tsx) what's playing here.
   useEffect(() => {
@@ -202,6 +211,12 @@ export function PlayerPage() {
       video.currentTime = resume
     }
     resumeAppliedRef.current = true
+    // TV browsers may ignore the autoplay attribute after a source change.
+    if (video.paused) {
+      void video.play()?.catch(error => {
+        if (error.name === 'NotAllowedError' && video.paused) setNeedsPlay(true)
+      })
+    }
   }
 
   useEffect(() => {
@@ -452,7 +467,11 @@ export function PlayerPage() {
   // download-and-play path for this episode. Progress saved so far is
   // picked up again as the resume position once the download is done.
   function handleStreamError(reason: string) {
-    if (!s?.live || streamFallbackRef.current) return
+    if (!s?.live) {
+      setFailed(true)
+      return
+    }
+    if (streamFallbackRef.current) return
     streamFallbackRef.current = true
     console.warn('Direct stream failed, falling back to download:', reason)
     const downloadState: DownloadPlayState = {
@@ -478,7 +497,7 @@ export function PlayerPage() {
   }
 
   return (
-    <div className="player-page" ref={containerRef}>
+    <div className="player-page" ref={containerRef} onPlaying={() => setNeedsPlay(false)}>
       {/* Always mounted (even before streamUrl resolves) so the <video> DOM
           node — and therefore videoRef.current — exists from PlayerPage's
           first render. PlayerControls' listener-attaching effect runs once
@@ -489,12 +508,18 @@ export function PlayerPage() {
       <HlsPlayer
         src={streamUrl ?? ''}
         kind={s.live?.kind}
+        native={!!s.live && (form === 'tv' || 'WebKitPlaybackTargetAvailabilityEvent' in window)}
+        protectedPlaylist={!s.live}
         onLoadedMetadata={handleLoadedMetadata}
         onFatalError={handleStreamError}
         ref={videoRef}
       />
-      <div className="pl-grain" />
-      <div className="pl-vignette" />
+      {needsPlay && !failed && (
+        <div className="player-notice play-prompt" role="status">
+          {form === 'tv' ? 'Zum Starten OK drücken' : 'Zum Starten klicken oder Enter drücken'}
+        </div>
+      )}
+      {failed && <div className="player-notice" role="alert">Video nicht verfügbar. Bitte zurückgehen und erneut starten.</div>}
       <PlayerControls
         videoRef={videoRef}
         containerRef={containerRef}
@@ -541,10 +566,12 @@ function DesktopTools({ state: s, root, skip }: {
     },
   })
 
-  useLayoutEffect(() => {
-    const host = root.current!
-    const video = host.querySelector('video')!
-    const scrub = host.querySelector<HTMLElement>('.pl-track-wrap')!
+  useEffect(() => {
+    const host = root.current
+    if (!host) return
+    const video = host.querySelector('video')
+    const scrub = host.querySelector<HTMLElement>('.pl-track-wrap')
+    if (!video || !scrub) return
     setBar(host.querySelector('.pl-controls'))
     setTrack(scrub)
     const update = () => setDuration(Number.isFinite(video.duration) ? video.duration : 0)
@@ -570,13 +597,14 @@ function DesktopTools({ state: s, root, skip }: {
     return () => clearTimeout(id)
   }, [notice])
 
-  useLayoutEffect(() => {
-    const host = root.current!
+  useEffect(() => {
+    const host = root.current
+    if (!host) return
     const actions: Record<string, string> = {
       j: '.pl-cmain button:first-child', k: '.play', l: '.pl-cmain button:last-child',
       m: '.pl-vol-btn', c: '.pl-lang-btn', f: '.pl-topright button', n: '.pl-cside > button',
     }
-    function key(event: KeyboardEvent) {
+    const key = (event: KeyboardEvent) => {
       if (panel.current?.open) {
         event.stopImmediatePropagation()
         return
