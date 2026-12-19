@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { SkipTimes, ThumbnailMeta } from '../../api/stream'
 import { thumbnailSpriteUrl } from '../../api/stream'
 import { useSuspendFocusEngine } from '../../tv/FocusEngine'
+import { MIcon } from '../../mobile/icons'
 import { Icon } from '../layout/icons'
 import './PlayerControls.css'
 
@@ -147,6 +148,7 @@ export function PlayerControls({
   useSuspendFocusEngine()
 
   const [playing, setPlaying] = useState(false)
+  const [bufferedEnd, setBufferedEnd] = useState(0)
   const [buffering, setBuffering] = useState(true)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
@@ -194,7 +196,7 @@ export function PlayerControls({
   const inIntro = !!skipTimes?.op && currentTime >= skipTimes.op.start && currentTime < skipTimes.op.end
   const inOutro = !!skipTimes?.ed && currentTime >= skipTimes.ed.start && currentTime < skipTimes.ed.end
   const skipVisible = !buffering && (inIntro || inOutro)
-  const nextVisible = !buffering && hasNext && nextCardVisible
+  const nextVisible = !skipVisible && !buffering && hasNext && nextCardVisible
   const countdownActive = countdown !== null
 
   const R = useRef({ focus, visible, skipVisible, nextVisible, hasNext, countdownActive, langMenu, langIndex, languages, currentLanguage, onLanguage })
@@ -389,7 +391,18 @@ export function PlayerControls({
   useEffect(() => {
     const video = videoRef.current
     if (!video) return
+    const updateBuffer = () => {
+      const ranges = video.buffered
+      for (let i = 0; i < ranges.length; i++) {
+        if (ranges.start(i) <= video.currentTime && video.currentTime <= ranges.end(i)) {
+          setBufferedEnd(ranges.end(i))
+          return
+        }
+      }
+      setBufferedEnd(0)
+    }
     const onTimeUpdate = () => {
+      updateBuffer()
       setCurrentTime(video.currentTime)
       setPlaying(!video.paused)
       if (video.duration) setDuration(video.duration)
@@ -411,6 +424,7 @@ export function PlayerControls({
     // showing the pending target (seekPreview) and go back to displaying
     // the real, now-matching currentTime.
     const onSeeked = () => setSeekPreview(null)
+    video.addEventListener('progress', updateBuffer)
     video.addEventListener('timeupdate', onTimeUpdate)
     video.addEventListener('durationchange', onDurationChange)
     video.addEventListener('play', onPlay)
@@ -420,6 +434,7 @@ export function PlayerControls({
     video.addEventListener('canplay', onCanPlay)
     video.addEventListener('seeked', onSeeked)
     return () => {
+      video.removeEventListener('progress', updateBuffer)
       video.removeEventListener('timeupdate', onTimeUpdate)
       video.removeEventListener('durationchange', onDurationChange)
       video.removeEventListener('play', onPlay)
@@ -454,9 +469,10 @@ export function PlayerControls({
       if (countdown === 0) onNext()
       return
     }
+    if (!playing || !nextVisible) return
     const t = setTimeout(() => setCountdown((c) => (c !== null ? c - 1 : null)), 1000)
     return () => clearTimeout(t)
-  }, [countdown, onNext])
+  }, [countdown, onNext, playing, nextVisible])
 
   // ---- contextual auto-focus for floating prompts (matches player.jsx) ----
   useEffect(() => {
@@ -605,7 +621,7 @@ export function PlayerControls({
   // behavior in seekHold above.
   const displayTime = seekPreview ?? currentTime
   const progressRatio = duration > 0 ? displayTime / duration : 0
-  const bufferedRatio = Math.min(1, progressRatio + 0.08)
+  const bufferedRatio = duration > 0 ? Math.min(1, bufferedEnd / duration) : 0
 
   const hoverThumbStyle =
     hoverRatio !== null && thumbnails?.status === 'ready' && thumbnails.sprite_filepath
@@ -644,7 +660,7 @@ export function PlayerControls({
   })
 
   return (
-    <div className="player">
+    <div className="player" onMouseMove={reveal} onFocus={reveal}>
       {buffering && (
         <div className="pl-center">
           <div className="pl-spinner" />
@@ -667,6 +683,8 @@ export function PlayerControls({
         <div className="pl-top">
           <button
             type="button"
+            aria-label="Zurück"
+            title="Zurück (Esc)"
             className={'pl-back' + (focus === 'back' ? ' is-foc' : '')}
             onMouseEnter={() => {
               setFocusState('back')
@@ -675,8 +693,12 @@ export function PlayerControls({
             onClick={onBack}
           >
             <Icon name="back" w={20} />
-            Zurück
           </button>
+          <div className="pl-titleblock">
+            <h1 className="pl-title">{title}</h1>
+            {subtitle && <div className="pl-eptitle">{subtitle}</div>}
+          </div>
+
           <div className="pl-topright">
             <button
               type="button"
@@ -686,13 +708,11 @@ export function PlayerControls({
                 reveal()
               }}
               onClick={toggleFullscreen}
-              style={{ padding: '0 16px' }}
+              aria-label="Vollbild umschalten"
+              title="Vollbild (F)"
             >
-              ⛶
+              <MIcon name="fullscreen" size={32} />
             </button>
-            <div className="pl-wm">
-              Red<b>Stream</b>
-            </div>
           </div>
         </div>
 
@@ -705,11 +725,6 @@ export function PlayerControls({
         )}
 
         <div className="pl-bottom">
-          <div className="pl-titleblock">
-            <h1 className="pl-title">{title}</h1>
-            {subtitle && <div className="pl-eptitle">{subtitle}</div>}
-          </div>
-
           <div className="pl-scrub">
             <span className="pl-time">{fmt(displayTime)}</span>
             <div
@@ -728,7 +743,7 @@ export function PlayerControls({
                 <div className="pl-buffered" style={{ width: `${bufferedRatio * 100}%` }} />
                 <div className="pl-played" style={{ width: `${progressRatio * 100}%` }} />
                 <div className="pl-thumb" style={{ left: `${progressRatio * 100}%` }}>
-                  {(seeking || focus === 'scrub') && <div className="pl-bubble">{fmt(displayTime)}</div>}
+                  {seeking && <div className="pl-bubble">{fmt(displayTime)}</div>}
                 </div>
               </div>
             </div>
@@ -738,14 +753,14 @@ export function PlayerControls({
           <div className="pl-controls">
             <div className="pl-cmain">
               <button className={'pl-btn' + (focus === 'rew' ? ' is-foc' : '')} {...onBtn('rew')}>
-                <span className="pl-blabel">10 Sek. zurück</span>-10
+                <span className="pl-blabel">10 Sek. zurück</span><MIcon name="replay10" size={34} />
               </button>
               <button className={'pl-btn play' + (focus === 'play' ? ' is-foc' : '')} {...onBtn('play')}>
                 <span className="pl-blabel">{playing ? 'Pause' : 'Abspielen'}</span>
                 <Icon name={playing ? 'pause' : 'play'} w={30} />
               </button>
               <button className={'pl-btn' + (focus === 'fwd' ? ' is-foc' : '')} {...onBtn('fwd')}>
-                <span className="pl-blabel">10 Sek. vor</span>+10
+                <span className="pl-blabel">10 Sek. vor</span><MIcon name="forward10" size={34} />
               </button>
             </div>
             <div
@@ -835,20 +850,6 @@ export function PlayerControls({
             )}
           </div>
 
-          <div className="pl-hint">
-            <span>
-              <kbd>←</kbd>
-              <kbd>→</kbd> Spulen
-            </span>
-            <span className="sep" />
-            <span>
-              <kbd>Enter</kbd> Play / Pause
-            </span>
-            <span className="sep" />
-            <span>
-              <kbd>Esc</kbd> Zurück
-            </span>
-          </div>
         </div>
       </div>
 

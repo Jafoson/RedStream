@@ -572,7 +572,7 @@ function DesktopTools({ state: s, root, skip }: {
     const video = host.querySelector('video')
     const scrub = host.querySelector<HTMLElement>('.pl-track-wrap')
     if (!video || !scrub) return
-    setBar(host.querySelector('.pl-controls'))
+    setBar(host.querySelector('.pl-topright'))
     setTrack(scrub)
     const update = () => setDuration(Number.isFinite(video.duration) ? video.duration : 0)
     const move = (event: MouseEvent) => {

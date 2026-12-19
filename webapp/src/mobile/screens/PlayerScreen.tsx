@@ -201,14 +201,14 @@ export function PlayerScreen() {
   }, [inWindow, nextCard])
 
   useEffect(() => {
-    if (countdown === null) return
+    if (countdown === null || !playing || scrub !== null) return
     if (countdown <= 0) {
       goNext()
       return
     }
     const t = setTimeout(() => setCountdown((c) => (c !== null ? c - 1 : null)), 1000)
     return () => clearTimeout(t)
-  }, [countdown, goNext])
+  }, [countdown, goNext, playing, scrub])
 
   // AirPlay (Safari): offer the button while an Apple TV is reachable.
   useEffect(() => {
@@ -270,11 +270,16 @@ export function PlayerScreen() {
   }
   const fullscreen = () => {
     const v = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null
-    const stage = stageRef.current
+    if (document.fullscreenElement) {
+      void document.exitFullscreen()
+      return
+    }
+    // Keep language and cast sheets inside the fullscreen element.
+    const stage = stageRef.current?.closest<HTMLElement>('.m-app')
     if (stage?.requestFullscreen) {
       stage
         .requestFullscreen()
-        .then(() => (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape'))
+        .then(() => (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> })?.lock?.('landscape').catch(() => {}))
         .catch(() => v?.webkitEnterFullscreen?.())
     } else {
       // iPhone Safari: only the video element itself can go full screen.
@@ -283,6 +288,12 @@ export function PlayerScreen() {
   }
   const showAirplay = () =>
     (videoRef.current as (HTMLVideoElement & { webkitShowPlaybackTargetPicker?: () => void }) | null)?.webkitShowPlaybackTargetPicker?.()
+
+  useEffect(() => {
+    return () => {
+      if (document.fullscreenElement?.classList.contains('m-app')) void document.exitFullscreen()
+    }
+  }, [])
 
   const shown = controls || !resolved || !!error
   const current = scrub ?? time.current
@@ -404,7 +415,7 @@ export function PlayerScreen() {
                   <MIcon name="replay10" size={36} />
                 </button>
                 <button type="button" className="m-player__play" aria-label={playing ? 'Pause' : 'Abspielen'} onClick={togglePlay}>
-                  <MIcon name={playing ? 'pause' : 'play'} size={38} />
+                  <MIcon name={playing ? 'pause' : 'play'} size={32} />
                 </button>
                 <button type="button" className="m-icon-btn m-icon-btn--big" aria-label="10 Sek. vor" onClick={() => skip(10)}>
                   <MIcon name="forward10" size={36} />
@@ -426,6 +437,10 @@ export function PlayerScreen() {
                   onChange={(e) => {
                     setScrub(Number(e.target.value))
                     if (hideTimer.current) clearTimeout(hideTimer.current)
+                  }}
+                  onPointerCancel={() => {
+                    setScrub(null)
+                    scheduleHide()
                   }}
                   onPointerUp={() => {
                     if (scrub !== null && videoRef.current) videoRef.current.currentTime = scrub
@@ -472,16 +487,6 @@ export function PlayerScreen() {
               <span>AirPlay</span>
             </button>
           )}
-          {next && (
-            <button type="button" onClick={goNext}>
-              <MIcon name="skipNext" size={24} />
-              <span>Nächste</span>
-            </button>
-          )}
-          <button type="button" onClick={fullscreen}>
-            <MIcon name="fullscreen" size={24} />
-            <span>Vollbild</span>
-          </button>
         </div>
 
         {next && (

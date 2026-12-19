@@ -13,7 +13,7 @@
   background: #000;
 }
 
-.player-page .pl-hint { display: none; }
+
 .player-page .pl-btn.is-foc, .player-page .pl-skip.is-foc,
 .player-page .pl-nextcard.is-foc, .player-page .pl-back.is-foc,
 .player-page button:focus-visible {
@@ -25,7 +25,6 @@ html[data-form='tv'] .pl-bottom {
   inset: auto var(--tv-safe-x) calc(var(--tv-safe-y) + 42px);
 }
 html[data-form='tv'] .pl-blabel {
-  opacity: 1;
   background: transparent;
   top: calc(100% + 10px);
   bottom: auto;
@@ -36,7 +35,7 @@ html[data-form='tv'] .pl-cmain { gap: clamp(44px, 5vw, 100px); }
 html[data-form='tv'] .pl-cside { gap: 48px; }
 html[data-form='tv'] .pl-vol-btn .pl-blabel { left: 0; transform: none; }
 html[data-form='tv'] .pl-cside > button .pl-blabel { left: auto; right: 0; transform: none; }
-html[data-form='tv'] .pl-skip { bottom: calc(var(--tv-safe-y) + 190px); }
+html[data-form='tv'] .pl-skip, html[data-form='tv'] .pl-nextcard { bottom: calc(var(--tv-safe-y) + 190px); }
 html[data-form='pc'] .pl-bottom { inset: auto 3vw 24px; }
 html[data-form='pc'] .pl-controls { justify-content: flex-start; gap: 1.5vw; }
 html[data-form='pc'] :is(.pl-cmain,.pl-cside,.pl-cvolume,.desktop-actions) {
@@ -47,8 +46,6 @@ html[data-form='pc'] :is(.pl-cmain,.pl-cside,.pl-cvolume,.desktop-actions) {
   gap: .65vw;
 }
 html[data-form='pc'] .pl-cside { margin-left: auto; }
-html[data-form='pc'] .desktop-actions { margin-left: auto; }
-html[data-form='pc'] .pl-cside + .desktop-actions { margin-left: 0; }
 html[data-form='pc'] .pl-vol-track-wrap { width: 8vw; opacity: 1; }
 html[data-form='pc'] .pl-btn, .desktop-actions button {
   width: 42px;
@@ -63,20 +60,30 @@ html[data-form='pc'] .pl-btn, .desktop-actions button {
 }
 html[data-form='pc'] .pl-lang-btn { width: auto; display: flex; padding-inline: 10px; }
 html[data-form='pc'] .pl-btn:hover, .desktop-actions button:hover { background: var(--panel-3); }
-html[data-form='pc'] .pl-btn::after, html[data-form='pc'] .pl-topright button::after {
-  font: 600 11px monospace;
-  color: var(--muted);
-  border: 1px solid var(--line-2);
-  border-radius: 4px;
-  padding: 1px 4px;
+html[data-form='pc'] .pl-top { top: 24px; left: 3vw; right: 3vw; gap: 14px; }
+html[data-form='pc'] .pl-title { font-size: 21px; margin-bottom: 3px; }
+html[data-form='pc'] .pl-eptitle { font-size: 15px; }
+html[data-form='pc'] .pl-topright { gap: 6px; }
+html[data-form='pc'] .pl-back { width: 44px; height: 44px; border-radius: 50%; }
+html[data-form='pc'] .desktop-actions { order: -1; }
+html[data-form='pc'] .pl-btn.play { background: white; color: #141414; border-radius: 50%; width: 50px; height: 50px; }
+html[data-form='pc'] .pl-btn.play svg { width: 24px; margin: 0; }
+html[data-form='pc'] .pl-controls { min-height: 52px; }
+html[data-form='pc'] .pl-scrub { margin-bottom: 6px; gap: 12px; }
+html[data-form='pc'] .pl-track-wrap .pl-track { height: 5px; }
+html[data-form='pc'] .pl-track-wrap .pl-thumb { width: 15px; height: 15px; }
+html[data-form='pc'] .pl-time { min-width: 0; }
+html[data-form='pc'] .pl-cside > button .pl-blabel { left: auto; right: 0; transform: none; }
+html[data-form='tv'] .pl-top { top: var(--tv-safe-y); left: var(--tv-safe-x); right: var(--tv-safe-x); }
+html[data-form='tv'] .pl-cmain svg { width: 40px; height: 40px; }
+html[data-form='tv'] .pl-time { font-size: var(--tv-min); }
+@media (max-width: 680px) {
+  html[data-form='pc'] .pl-vol-track-wrap { display: none; }
+  html[data-form='pc'] .pl-lang-btn > span:last-child { display: none; }
+  html[data-form='pc'] .pl-lang-btn { min-width: 42px; }
+  html[data-form='pc'] .pl-top { gap: 6px; }
+  html[data-form='pc'] .pl-title { font-size: 16px; }
 }
-html[data-form='pc'] .pl-cmain button:first-child::after { content: 'J'; }
-html[data-form='pc'] .pl-btn.play::after { content: 'K'; }
-html[data-form='pc'] .pl-cmain button:last-child::after { content: 'L'; }
-html[data-form='pc'] .pl-vol-btn::after { content: 'M'; }
-html[data-form='pc'] .pl-lang-btn::after { content: 'C'; }
-html[data-form='pc'] .pl-topright button::after { content: 'F'; }
-html[data-form='pc'] .pl-cside > button::after { content: 'N'; }
 html[data-form='pc'] .pl-bubble { display: none; }
 .chapter-mark, .hover-clock, .player-notice {
   position: absolute;
