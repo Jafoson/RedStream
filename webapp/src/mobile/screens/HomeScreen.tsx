@@ -36,7 +36,6 @@ export function HomeScreen() {
     <>
       <TopBar title="Start" logo />
       <div className="m-scroll">
-        <InstallBanner />
         {loading && hero.length === 0 && <HeroSkeleton />}
         {hero.length > 0 && <Hero items={hero} />}
 
@@ -64,6 +63,7 @@ export function HomeScreen() {
           </>
         )}
 
+        <InstallBanner />
         {allFailed && (
           <StateBox
             icon="error"

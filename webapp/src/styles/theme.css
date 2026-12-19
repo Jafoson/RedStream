@@ -93,3 +93,11 @@ body {
   color: var(--text);
   font-family: var(--font);
 }
+
+/* Older TV engines reject the entire shadow when one colour is unsupported. */
+@supports not (color: color-mix(in srgb, red, blue)) {
+  :root {
+    --accent-2: #e19b6f;
+    --focus-shadow: 0 0 0 var(--focus-w) var(--accent), 0 0 0 calc(var(--focus-w) + 3px) rgba(255,255,255,.35), 0 12px 32px rgba(0,0,0,.7);
+  }
+}

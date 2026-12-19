@@ -233,3 +233,11 @@ html[data-form='pc'] .poster-open {
   font-size: 13px;
   padding: 7px 13px;
 }
+
+@supports not (aspect-ratio: 1 / 1) {
+  .poster::before {
+    content: '';
+    display: block;
+    padding-top: 145.63%; /* 300 / 206 */
+  }
+}

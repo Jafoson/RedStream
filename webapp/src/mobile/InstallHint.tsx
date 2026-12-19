@@ -46,7 +46,7 @@ function Body({ state }: { state: InstallState }) {
   )
 }
 
-/** Dismissible banner at the top of Start. */
+/** Dismissible banner on Start. */
 export function InstallBanner() {
   const state = useInstallState()
   if (!state.showHint) return null
