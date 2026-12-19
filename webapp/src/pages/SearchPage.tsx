@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { search, type SearchResult, type SearchSite } from '../api/search'
+import { useCatalogSearch } from '../api/search'
+import { categories as CATEGORIES, description, type Category, type SearchResult } from '../api/catalog'
 import { getPopularAnimes } from '../api/browse'
 import { PosterCard } from '../components/common/PosterCard'
 import { goToDetail } from '../navigation/detailLink'
@@ -25,37 +26,14 @@ function readRecent(): string[] {
   }
 }
 
-type Category = 'all' | 'series' | 'anime' | 'movies'
-const CATEGORIES: { id: Category; label: string }[] = [
-  { id: 'all', label: 'Alle' },
-  { id: 'series', label: 'Serien' },
-  { id: 'anime', label: 'Anime' },
-  { id: 'movies', label: 'Filme' },
-]
-const CATEGORY_SITE: Record<Category, SearchSite | null> = {
-  all: null,
-  series: 'sto',
-  anime: 'aniworld',
-  movies: 'megakino',
-}
-function dedupeByTitle(items: SearchResult[]): SearchResult[] {
-  const seen = new Set<string>()
-  const out: SearchResult[] = []
-  for (const item of items) {
-    const key = item.title.trim().toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    out.push(item)
-  }
-  return out
-}
-
 function ResultCard({ item, rowIndex, col }: { item: SearchResult; rowIndex: number; col: number }) {
   const navigate = useNavigate()
   const { isFocused, onHover } = useCellFocus(rowIndex, col)
   return (
     <PosterCard
       title={item.title}
+      kind={item.kind}
+      subtitle={description(item)}
       posterUrl={item.poster_url}
       focused={isFocused}
       onHover={onHover}
@@ -82,23 +60,11 @@ export function SearchPage() {
     return () => clearTimeout(t)
   }, [query])
 
-  const results = useQuery({
-    queryKey: ['search', debounced, category],
-    queryFn: async () => {
-      const site = CATEGORY_SITE[category]
-      if (site) return search(debounced, site)
-      const [aniworld, sto, megakino] = await Promise.all([
-        search(debounced, 'aniworld'),
-        search(debounced, 'sto'),
-        search(debounced, 'megakino'),
-      ])
-      return dedupeByTitle([...aniworld, ...sto, ...megakino])
-    },
-    enabled: debounced.length > 0,
-  })
-
+  const results = useCatalogSearch(debounced)
   const seed = useQuery({ queryKey: ['browse', 'popular-animes'], queryFn: getPopularAnimes, enabled: !debounced })
-  const list = useMemo(() => (debounced ? results.data : seed.data) ?? [], [debounced, results.data, seed.data])
+  const list = useMemo(() => debounced
+    ? results.items.filter(item => category === 'all' || item.kind === category)
+    : seed.data ?? [], [debounced, results.items, category, seed.data])
   const best = form === 'pc' && debounced ? list[0] : undefined
   const rows = useMemo(() => chunk(best ? list.slice(1) : list, COLS), [best, list, COLS])
   const keys = tv ? KEYS : []
@@ -250,7 +216,7 @@ export function SearchPage() {
             >
               {best.poster_url && <img src={best.poster_url} alt="" />}
               <span>
-                <small>Bester Treffer</small>
+                <small>Bester Treffer · {description(best)}</small>
                 {best.title}
               </span>
             </button>
@@ -260,7 +226,8 @@ export function SearchPage() {
             <span className="rn">{list.length} Titel</span>
           </div>
 
-          {debounced && results.isFetching ? (
+          {debounced && !results.isError && results.missing.length > 0 && <p>Nicht erreichbar: {results.missing.join(', ')}</p>}
+          {debounced && results.isFetching && !list.length ? (
             <div className="search-empty">Suche läuft …</div>
           ) : debounced && results.isError ? (
             <div className="search-empty">Suche fehlgeschlagen</div>

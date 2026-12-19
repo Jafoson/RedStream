@@ -131,13 +131,15 @@ Body:
   "site": "aniworld"
 }
 ```
-`site` accepts `"aniworld"` (default) or `"sto"`.
+`site` accepts `"aniworld"` (default), `"sto"` or `"megakino"`.
+Each result includes its `source`, a `kind` (`anime`, `series` or `movie`) and a
+`year` string that may be empty. Use the URL to distinguish same-title results.
 
 Response:
 ```json
 {
   "results": [
-    { "title": "Highschool DxD", "url": "https://aniworld.to/anime/stream/highschool-dxd" }
+    { "title": "Highschool DxD", "url": "https://aniworld.to/anime/stream/highschool-dxd", "source": "aniworld", "kind": "anime", "year": "" }
   ]
 }
 ```

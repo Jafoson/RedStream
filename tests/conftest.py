@@ -144,10 +144,8 @@ def fresh_source_store(monkeypatch, tmp_path):
 def fresh_db(clean_env, monkeypatch, tmp_path):
     """A brand new database per test."""
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "aniworld.db")
-    monkeypatch.setattr(db, "_initialized", False)
     db.init_db()
     yield
-    monkeypatch.setattr(db, "_initialized", False)
 
 
 @pytest.fixture

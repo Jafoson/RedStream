@@ -37,7 +37,7 @@ from ..search import (
     random_anime,
 )
 from ..search import query as aniworld_query
-from .tmdb import search_tmdb
+from .tmdb import catalog_kind, search_tmdb
 from .db import (
     add_autosync_job,
     add_custom_path,
@@ -838,6 +838,8 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
         if not keyword:
             return jsonify({"error": "keyword is required"}), 400
 
+        if site not in {"aniworld", "sto", "megakino"}:
+            return jsonify({"error": "Unsupported search site"}), 400
         results = []
 
         if site == "megakino":
@@ -889,9 +891,13 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
                         {
                             "title": title,
                             "url": f"https://aniworld.to{link}",
+                            "poster_url": item.get("poster_url", ""),
                         }
                     )
 
+        for item in results:
+            item["source"] = site
+            item["kind"] = catalog_kind(site, item["url"])
         return jsonify({"results": _enrich_with_tmdb(results)})
 
     @app.route("/api/series")
@@ -911,7 +917,8 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
                 parsed = urlparse(url)
                 poster = f"{parsed.scheme}://{parsed.netloc}{poster}"
 
-            tmdb = search_tmdb(series.title)
+            source = {"AniWorld": "aniworld", "SerienStream": "sto", "MegaKino": "megakino"}.get(prov.name)
+            tmdb = search_tmdb(series.title, catalog_kind(source, url) if source else "")
             final_poster = tmdb["poster_url"] or poster or ""
             final_backdrop = tmdb["backdrop_url"]
 
@@ -1477,7 +1484,9 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
         """Replace poster_url with TMDB image; fall back to original if TMDB has none."""
         enriched = []
         for r in results:
-            tmdb = search_tmdb(r.get("title", ""))
+            tmdb = search_tmdb(r.get("title", ""), r.get("kind", ""))
+            if "source" in r and "kind" in r:
+                r = {**r, "year": tmdb.get("year", ""), "kind": tmdb.get("kind", r["kind"])}
             poster = tmdb["poster_url"] or r.get("poster_url", "")
             enriched.append({**r, "poster_url": _proxy_image_url(poster)})
         return enriched

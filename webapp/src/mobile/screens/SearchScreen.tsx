@@ -1,18 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getPopularAnimes } from '../../api/browse'
-import { search, type SearchResult, type SearchSite } from '../../api/search'
+import { useCatalogSearch } from '../../api/search'
+import { categories, description, type Category, type SearchResult } from '../../api/catalog'
 import { addToWatchlist, getWatchlistEnriched, removeFromWatchlist } from '../../api/watchlist'
 import { ErrorBox, Poster, Skel, StateBox, TopBar, openSeries, useMToast } from '../components'
 import { splitMatch } from '../format'
 import { MIcon } from '../icons'
-
-const SITES: { site: SearchSite; label: string }[] = [
-  { site: 'aniworld', label: 'Anime' },
-  { site: 'sto', label: 'Serien' },
-  { site: 'megakino', label: 'Filme' },
-]
 
 const HISTORY_KEY = 'rstv_m_search_history'
 const HISTORY_MAX = 8
@@ -38,7 +33,7 @@ function storeHistory(list: string[]) {
 export function SearchScreen() {
   const [text, setText] = useState('')
   const [query, setQuery] = useState('')
-  const [site, setSite] = useState<SearchSite>('aniworld')
+  const [site, setSite] = useState<Category>('all')
   const [history, setHistory] = useState(loadHistory)
   const [focused, setFocused] = useState(false)
 
@@ -49,16 +44,11 @@ export function SearchScreen() {
     return () => clearTimeout(id)
   }, [text])
 
-  // All three catalogs are searched so the type chips can show their counts.
-  const results = useQueries({
-    queries: SITES.map((s) => ({
-      queryKey: ['m-search', s.site, query],
-      queryFn: () => search(query, s.site),
-      enabled: query !== '',
-      staleTime: 60_000,
-    })),
-  })
-  const current = results[SITES.findIndex((s) => s.site === site)]
+  const results = useCatalogSearch(query)
+  const groups = categories.map(c => ({
+    ...c, items: results.items.filter(item => c.id === 'all' || item.kind === c.id),
+  }))
+  const matches = groups.find(c => c.id === site)!.items
   const trend = useQuery({ queryKey: ['m-rail', 'popular-animes'], queryFn: getPopularAnimes, staleTime: 5 * 60_000 })
   const trendTitles = (trend.data ?? []).slice(0, 6).map((t) => t.title)
 
@@ -163,16 +153,16 @@ export function SearchScreen() {
         {typing && (
           <>
             <div className="m-chips" role="tablist" aria-label="Kategorie">
-              {SITES.map((s, i) => {
-                const n = results[i].data?.length
+              {groups.map((s) => {
+                const n = s.items.length
                 return (
                   <button
-                    key={s.site}
+                    key={s.id}
                     type="button"
                     role="tab"
-                    aria-selected={site === s.site}
-                    className={'m-chip' + (site === s.site ? ' active' : '')}
-                    onClick={() => setSite(s.site)}
+                    aria-selected={site === s.id}
+                    className={'m-chip' + (site === s.id ? ' active' : '')}
+                    onClick={() => setSite(s.id)}
                   >
                     {s.label}
                     {n !== undefined && <span className="m-chip__n">{n}</span>}
@@ -181,24 +171,25 @@ export function SearchScreen() {
               })}
             </div>
 
-            {(settling || current.isFetching) && !current.data && <ResultSkeleton />}
-            {current.isError && !current.data && (
-              <ErrorBox title="Suche fehlgeschlagen" message={String((current.error as Error).message)} onRetry={() => current.refetch()} />
+            {(settling || results.isFetching) && !matches.length && <ResultSkeleton />}
+            {results.isError && (
+              <ErrorBox title="Suche fehlgeschlagen" message="Keine Quelle erreichbar" onRetry={results.retry} />
             )}
-            {current.data && current.data.length > 0 && (
+            {!results.isError && results.missing.length > 0 && <p>Nicht erreichbar: {results.missing.join(', ')}</p>}
+            {matches.length > 0 && (
               <ul className="m-results">
-                {current.data.map((r) => (
-                  <ResultRow key={r.url} result={r} term={query} siteLabel={SITES.find((s) => s.site === site)!.label} onOpen={() => remember(query)} />
+                {matches.map((r) => (
+                  <ResultRow key={r.url} result={r} term={query} siteLabel={description(r)} onOpen={() => remember(query)} />
                 ))}
               </ul>
             )}
-            {current.data && current.data.length === 0 && !settling && (
+            {!results.isFetching && !results.isError && !matches.length && !settling && (
               <StateBox icon="search" title={`Keine Treffer für „${query}“`} text="Prüfe die Schreibweise oder versuche eine andere Kategorie.">
                 <div className="m-chips m-chips--wrap m-chips--center">
-                  {SITES.map((s, i) =>
-                    s.site !== site && (results[i].data?.length ?? 0) > 0 ? (
-                      <button key={s.site} type="button" className="m-chip accent" onClick={() => setSite(s.site)}>
-                        {results[i].data!.length} in {s.label}
+                  {groups.map((s) =>
+                    s.id !== site && (s.items.length ?? 0) > 0 ? (
+                      <button key={s.id} type="button" className="m-chip accent" onClick={() => setSite(s.id)}>
+                        {s.items.length} in {s.label}
                       </button>
                     ) : null,
                   )}
