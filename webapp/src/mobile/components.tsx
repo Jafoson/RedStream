@@ -327,13 +327,14 @@ export function OptionRow({
 
 // ── Bottom navigation ───────────────────────────────────────────────────────
 
-export type MTab = 'start' | 'entdecken' | 'suche' | 'liste' | 'mehr'
+export type MTab = 'start' | 'entdecken' | 'suche' | 'liste' | 'radar' | 'mehr'
 
 export const M_TABS: { tab: MTab; label: string; icon: MIconName }[] = [
   { tab: 'start', label: 'Start', icon: 'home' },
   { tab: 'entdecken', label: 'Entdecken', icon: 'explore' },
   { tab: 'suche', label: 'Suche', icon: 'search' },
   { tab: 'liste', label: 'Meine Liste', icon: 'bookmark' },
+  { tab: 'radar', label: 'Radar', icon: 'calendar' },
   { tab: 'mehr', label: 'Mehr', icon: 'person' },
 ]
 
@@ -350,7 +351,7 @@ export function TabBar({ active }: { active: MTab | null }) {
           type="button"
           className={'m-tabbar__item' + (t.tab === active ? ' active' : '')}
           aria-current={t.tab === active ? 'page' : undefined}
-          onClick={() => navigate(t.tab === 'start' ? '/' : `/?tab=${t.tab}`)}
+          onClick={() => navigate(t.tab === 'radar' ? '/radar' : t.tab === 'start' ? '/' : `/?tab=${t.tab}`)}
         >
           <span className="m-tabbar__icon">
             <MIcon name={t.icon} />

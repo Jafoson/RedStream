@@ -1,5 +1,6 @@
 // Filled Material-style icons, matching what the native apps show.
 const PATHS = {
+  calendar: 'M19 3h-1V1h-2v2H8V1H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5V9h14zM8 11h3v3H8zm5 0h3v3h-3z',
   home: 'M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z',
   explore:
     'M12 10.9c-.61 0-1.1.49-1.1 1.1s.49 1.1 1.1 1.1c.61 0 1.1-.49 1.1-1.1s-.49-1.1-1.1-1.1zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm2.19 12.19L6 18l3.81-8.19L18 6l-3.81 8.19z',

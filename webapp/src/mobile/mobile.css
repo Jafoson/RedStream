@@ -402,7 +402,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 56px;
+  width: 100%;
+  max-width: 56px;
   height: 30px;
   border-radius: 15px;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query'
 import { getAllByKind, type GridKind } from '../../api/browse'
 import { ErrorBox, GridSkeleton, OptionRow, PosterGrid, Sheet, Spinner, StateBox, TopBar } from '../components'
@@ -49,7 +49,7 @@ export function BrowseScreen() {
 
   return (
     <>
-      <TopBar title="Entdecken" action={<Link className="m-btn m-btn--ghost" to="/radar">Radar</Link>} />
+      <TopBar title="Entdecken" />
       <div className="m-scroll">
         <div className="m-sticky">
           <div className="m-segmented" role="tablist">

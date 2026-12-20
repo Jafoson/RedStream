@@ -28,6 +28,8 @@ function Tabs() {
       return <SearchScreen />
     case 'liste':
       return <WatchlistScreen />
+    case 'radar':
+      return <RadarPage mobile />
     case 'mehr':
       return <MoreScreen />
     default:
@@ -41,7 +43,7 @@ function Chrome() {
   const inPlayer = ['/abspielen', '/watch', '/download-play'].includes(location.pathname)
   // The series page swaps the tab bar for its sticky "Weiterschauen" button.
   const inDetail = location.pathname === '/serie'
-  const tab = location.pathname === '/' ? ((params.get('tab') as MTab) || 'start') : null
+  const tab = location.pathname === '/radar' ? 'radar' : location.pathname === '/' ? ((params.get('tab') as MTab) || 'start') : null
   const cast = useCast()
   const mini = !!cast.target && !inPlayer
 
