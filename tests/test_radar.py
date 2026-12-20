@@ -31,3 +31,18 @@ def test_radar_per_profile_and_follow(monkeypatch):
 def test_invalid_range():
     client = create_app().test_client()
     assert client.get("/api/radar?start=2026-12-01&end=2027-12-01").status_code == 400
+
+
+def test_catalog_releases_require_watchlist_membership(monkeypatch):
+    url = "https://aniworld.to/anime/stream/one-piece"
+    monkeypatch.setattr(radar, "latest_anime", lambda _: [
+        {"url": url + "/staffel-1/episode-2", "season": 1, "episode": 2,
+         "date": "20.12.2026 16:20", "languages": ["german"]},
+        {"url": url.replace("one-piece", "other") + "/staffel-1/episode-2",
+         "season": 1, "episode": 2, "date": "20.12.2026 16:20", "languages": []},
+    ])
+    result = radar.catalog_releases(
+        [{"series_url": url, "series_title": "One Piece"}],
+        "2026-12-01", "2026-12-31", 1,
+    )
+    assert [(row["url"], row["status"]) for row in result] == [(url, "DE-Ton verfügbar")]

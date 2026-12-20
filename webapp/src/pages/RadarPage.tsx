@@ -5,6 +5,7 @@ import { apiFetch, getActiveProfileId } from '../api/client'
 import { Icon } from '../components/layout/icons'
 import { detailPath } from '../navigation/detailLink'
 import { useFocusEngine, useRegisterNav } from '../tv/FocusEngine'
+import { useAutoScrollRow } from '../tv/alignRow'
 import { useFormFactor } from '../styles/useFormFactor'
 import './RadarPage.css'
 
@@ -20,6 +21,7 @@ type Event = {
   premiere: boolean
   follow?: string
   message?: string
+  catalog?: boolean
 }
 
 const views = ['Woche', 'Monat', 'Agenda'] as const
@@ -39,6 +41,7 @@ export function RadarPage({ mobile = false }: { mobile?: boolean }) {
   const { focus, setFocus } = useFocusEngine()
   const profile = getActiveProfileId()
   const root = useRef<HTMLDivElement>(null)
+  useAutoScrollRow(root)
   const [view, setView] = useState<(typeof views)[number]>('Monat')
   const [group, setGroup] = useState<(typeof groups)[number]>('Alle')
   const [kind, setKind] = useState('')
@@ -114,14 +117,14 @@ export function RadarPage({ mobile = false }: { mobile?: boolean }) {
           <span><strong>{event.title}</strong><small>{kinds[event.kind]} · {event.label}</small>
             <small className={confirmed(event) ? 'radar-ready' : ''}>{event.message ?? event.status}</small></span>
         </button>
-        <button {...cell()} aria-pressed={!!event.follow} aria-label={event.follow ? 'Beobachtung beenden' : 'Beobachten'}
+        {!event.catalog && <button {...cell()} aria-pressed={!!event.follow} aria-label={event.follow ? 'Beobachtung beenden' : 'Beobachten'}
           disabled={mutation.isPending} onClick={() => mutation.mutate({ event, preference: event.follow ? null : 'available' })}>
           <Icon name={event.follow ? 'check' : 'bell'} />
-        </button>
+        </button>}
         {detail === event.id && <div className="radar-detail">
           {(() => { begin(); return null })()}
           {event.url && <Link {...cell()} to={(mobile ? '/serie?url=' + encodeURIComponent(event.url) : detailPath(event.url))}>Zur Serie</Link>}
-          {['available', 'dub', 'date'].map((preference, index) => <button key={preference} {...cell()}
+          {!event.catalog && ['available', 'dub', 'date'].map((preference, index) => <button key={preference} {...cell()}
             aria-pressed={event.follow === preference} disabled={mutation.isPending}
             onClick={() => mutation.mutate({ event, preference })}>
             {['Verfügbarkeit', 'DE-Ton', 'Terminänderung'][index]}

@@ -4,10 +4,12 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from functools import lru_cache
 import time
+from datetime import datetime
 
 import requests
 
 from ..providers import resolve_provider
+from ..search import fetch_new_episodes
 from . import db, tmdb
 
 
@@ -134,6 +136,42 @@ def episodes(item, start, end, bucket):
     return events
 
 
+@lru_cache(maxsize=4)
+def latest_anime(bucket):
+    return fetch_new_episodes() or []
+
+
+def catalog_releases(items, start, end, bucket):
+    watched = {item["series_url"].rstrip("/"): item for item in items
+               if item["series_url"].startswith("https://aniworld.to/")}
+    if not watched:
+        return []
+    events = []
+    for row in latest_anime(bucket):
+        series_url = row["url"].split("/staffel-", 1)[0].rstrip("/")
+        item = watched.get(series_url)
+        if not item:
+            continue
+        try:
+            day = datetime.strptime(row["date"][:10], "%d.%m.%Y").date().isoformat()
+        except ValueError:
+            continue
+        if not start <= day <= end:
+            continue
+        status = "Im Katalog"
+        if "japanese-german" in row["languages"]:
+            status = "DE-Sub verfügbar"
+        if "german" in row["languages"]:
+            status = "DE-Ton verfügbar"
+        events.append({
+            "id": "catalog:" + row["url"], "date": day, "title": item["series_title"],
+            "kind": "anime", "poster": item.get("poster_url", ""),
+            "label": f"S{row['season']:02} E{row['episode']:02}", "status": status,
+            "url": series_url, "premiere": False, "catalog": True,
+        })
+    return events
+
+
 def connection():
     conn = db.get_db()
     conn.execute(
@@ -177,14 +215,22 @@ def calendar(profile, start, end):
         _pool.submit(lambda media=media: list(premieres(start, end, bucket, media)))
         for media in ("tv", "movie")
     ]
+    watchlist = db.get_watchlist(profile_id=profile)
     jobs.extend(
         _pool.submit(episodes, item, start, end, bucket)
-        for item in db.get_watchlist(profile_id=profile)
+        for item in watchlist
     )
+    jobs.append(_pool.submit(catalog_releases, watchlist, start, end, int(time.time() // 900)))
     events, partial = {}, False
     for job in jobs:
         try:
             for event in job.result():
+                if event.get("catalog"):
+                    match = next((row for row in events.values()
+                                  if row["url"] == event["url"] and row.get("label") == event["label"]), None)
+                    if match and match["date"] == event["date"]:
+                        match["status"] = event["status"]
+                        continue
                 key = event["id"]
                 if event["url"] and event["premiere"]:
                     events.pop(f"{follow_key(event)}:Serienstart", None)
