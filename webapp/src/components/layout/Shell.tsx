@@ -10,6 +10,7 @@ import { GridPage } from '../../pages/GridPage'
 import { SearchPage } from '../../pages/SearchPage'
 import { WatchlistPage } from '../../pages/WatchlistPage'
 import { SettingsPage } from '../../pages/SettingsPage'
+import { RadarPage } from '../../pages/RadarPage'
 import './Shell.css'
 
 export function Shell() {
@@ -62,6 +63,7 @@ export function Shell() {
           {tab === 'grid-filme' && <GridPage kind="movies" />}
           {tab === 'search' && <SearchPage />}
           {tab === 'watchlist' && <WatchlistPage />}
+          {tab === 'radar' && <RadarPage />}
           {tab === 'settings' && <SettingsPage />}
         </div>
       </div>

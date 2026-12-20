@@ -14,6 +14,7 @@ import { MoreScreen } from './screens/MoreScreen'
 import { PlayerScreen } from './screens/PlayerScreen'
 import { SearchScreen } from './screens/SearchScreen'
 import { WatchlistScreen } from './screens/WatchlistScreen'
+import { RadarPage } from '../pages/RadarPage'
 import './mobile.css'
 
 function Tabs() {
@@ -49,6 +50,7 @@ function Chrome() {
       <main className="m-main" key={location.pathname + location.search}>
         <Routes>
           <Route path="/" element={<Tabs />} />
+          <Route path="/radar" element={<RadarPage mobile />} />
           <Route path="/serie" element={<DetailScreen />} />
           <Route path="/abspielen" element={<PlayerScreen />} />
           {/* When this phone is itself a cast target (Mehr → Als Bildschirm verfügbar). */}

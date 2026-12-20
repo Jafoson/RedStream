@@ -12,6 +12,7 @@ export type NavTab =
   | 'grid-filme'
   | 'search'
   | 'watchlist'
+  | 'radar'
   | 'settings'
 
 export const DEFAULT_TAB: NavTab = 'home'
@@ -24,6 +25,7 @@ export function isNavTab(value: string | null): value is NavTab {
     value === 'grid-filme' ||
     value === 'search' ||
     value === 'watchlist' ||
+    value === 'radar' ||
     value === 'settings'
   )
 }
@@ -42,6 +44,7 @@ export interface SidebarItem {
 
 export const SIDEBAR_ITEMS: SidebarItem[] = [
   { tab: 'home', label: 'Home', icon: 'home', group: 'menu' },
+  { tab: 'radar', label: 'Radar', icon: 'calendar', group: 'menu' },
   { tab: 'watchlist', label: 'Meine Liste', icon: 'heart', group: 'menu' },
   { tab: 'grid-serien', label: 'Serien', icon: 'series', group: 'menu' },
   { tab: 'grid-filme', label: 'Filme', icon: 'film', group: 'menu' },
@@ -68,4 +71,4 @@ export const BOTTOM_TABS: { tab: NavTab; label: string; icon: string }[] = [
   { tab: 'grid-filme', label: 'Filme', icon: 'film' },
   { tab: 'search', label: 'Suche', icon: 'search' },
 ]
-export const MORE_TABS: NavTab[] = ['watchlist', 'settings']
+export const MORE_TABS: NavTab[] = ['watchlist', 'radar', 'settings']

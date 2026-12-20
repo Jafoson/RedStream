@@ -2620,6 +2620,34 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
 
     # ── Watchlist ────────────────────────────────────────────────────────────
 
+    @app.route("/api/radar")
+    def api_radar():
+        from datetime import date
+        from flask import g
+        from .radar import calendar
+
+        try:
+            start = date.fromisoformat(request.args.get("start", ""))
+            end = date.fromisoformat(request.args.get("end", ""))
+            if not 0 <= (end - start).days <= 42:
+                raise ValueError
+        except ValueError:
+            return jsonify({"error": "Ungültiger Kalenderzeitraum"}), 400
+        return jsonify(calendar(g.profile_id, start.isoformat(), end.isoformat()))
+
+    @app.route("/api/radar/follow", methods=["PUT"])
+    def api_radar_follow():
+        from flask import g
+        from .radar import follow
+
+        data = request.get_json(silent=True) or {}
+        key, preference = data.get("id"), data.get("preference")
+        if (not isinstance(key, str) or not re.fullmatch(r"(tv|movie):[0-9]{1,12}", key)
+                or preference not in (None, "available", "dub", "date")):
+            return jsonify({"error": "Ungültige Beobachtung"}), 400
+        follow(g.profile_id, key, preference)
+        return "", 204
+
     @app.route("/api/watchlist", methods=["GET"])
     def api_get_watchlist():
         from flask import g as _g
