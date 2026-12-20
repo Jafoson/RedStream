@@ -34,7 +34,7 @@ export function PlayerScreen() {
   const cast = useCast()
   const initial = location.state as PlayItem | null
   const [item, setItem] = useState<PlayItem | null>(initial)
-  const [load, setLoad] = useState({ key: 0, startAt: null as number | null, allowDownloaded: true })
+  const [load, setLoad] = useState({ key: 0, startAt: (initial?.startAt ?? null) as number | null, allowDownloaded: true })
   const [resolved, setResolved] = useState<ResolvedStream | null>(null)
   const resolvedRef = useRef(resolved)
   resolvedRef.current = resolved
@@ -256,17 +256,21 @@ export function PlayerScreen() {
     setSeriesLanguage(item.seriesUrl, lang).catch(() => {})
     setLoad((l) => ({ key: l.key + 1, startAt: position, allowDownloaded: false }))
   }
-  const toTv = () => {
+  const toTv = async () => {
     if (!cast.target) {
       cast.setSheetOpen(true)
       return
     }
-    // Hand over: save the position, the TV resumes from it.
-    save()
-    videoRef.current?.pause()
-    const handoff = item
-    setTimeout(() => cast.play(handoff).catch(() => {}), 600) // let the progress save land first
-    close()
+    const video = videoRef.current
+    const wasPlaying = video && !video.paused
+    const position = video?.currentTime
+    video?.pause()
+    try {
+      await cast.play({ ...item, startAt: position })
+      close()
+    } catch {
+      if (wasPlaying) await video?.play().catch(() => {})
+    }
   }
   const fullscreen = () => {
     const v = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null

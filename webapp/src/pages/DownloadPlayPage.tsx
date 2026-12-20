@@ -60,6 +60,7 @@ export function DownloadPlayPage() {
       if (!s) return
       const { language, nextEpisode } = resolvedRef.current
       const playerState: PlayerState = {
+        startAt: s.startAt,
         folder,
         season: s.season,
         episodeNumber: s.episodeNumber,

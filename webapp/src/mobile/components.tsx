@@ -50,8 +50,12 @@ export function usePlay() {
       if (target && !forcePhone) {
         cast
           .play(item)
-          .then(() => toast(`Läuft auf ${target.name}: ${item.seriesTitle} ${epCode(item.season, item.episodeNumber)}`))
-          .catch((e: unknown) => toast(`${target.name} nicht erreichbar: ${e instanceof Error ? e.message : e}`))
+          .then(() => toast(`Wird geöffnet auf ${target.name}: ${item.seriesTitle} ${epCode(item.season, item.episodeNumber)}`))
+          .catch((e: unknown) => {
+            cast.select(null)
+            navigate('/abspielen', { state: item })
+            toast(`${target.name} nicht erreichbar: ${e instanceof Error ? e.message : e}`)
+          })
       } else {
         navigate('/abspielen', { state: item })
       }
@@ -392,7 +396,7 @@ function describe(screen: CastScreen): string {
 export function CastSheet() {
   const cast = useCast()
   const close = () => cast.setSheetOpen(false)
-  const screens = useQuery({ queryKey: ['m-cast-screens'], queryFn: getScreens, refetchInterval: 3000, enabled: cast.sheetOpen })
+  const screens = useQuery({ queryKey: ['m-cast-screens'], queryFn: ({ signal }) => getScreens(signal), refetchInterval: 3000, enabled: cast.sheetOpen })
   if (!cast.sheetOpen) return null
   const mine = getActiveProfileId()
   const list = [...(screens.data ?? [])].sort((a, b) => Number(b.profile_id === mine) - Number(a.profile_id === mine))
@@ -499,10 +503,9 @@ export function RemoteBar() {
   const st = screen?.state
   const active = !!st?.status && st.status !== 'idle'
   const playing = st?.status === 'playing' || st?.status === 'buffering'
-  const online = !!screen && !cast.targetOffline
+  const online = !!screen
   let line = 'Bereit – wähle eine Folge'
-  if (cast.targetOffline) line = 'Offline – Browser am TV geöffnet?'
-  else if (!screen) line = 'Verbinde…'
+  if (!screen) line = 'Verbinde…'
   else if (active) line = `${describe(screen)}  ${formatTime(st?.position)} / ${formatTime(st?.duration)}`
   const fraction = active && (st?.duration ?? 0) > 0 ? (st?.position ?? 0) / (st?.duration || 1) : 0
   return (
@@ -582,7 +585,7 @@ export function RemoteBar() {
               type="button"
               className="m-btn m-btn--outline"
               onClick={() => {
-                cast.select(null)
+                cast.resumeHere()
                 setOpen(false)
               }}
             >

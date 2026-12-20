@@ -10,11 +10,16 @@ export interface PlayItem {
   language?: string
   provider?: string
   /** Set when the episode is on the server's disk (plays from there). */
+  startAt?: number
   folder?: string | null
 }
 
 export interface CastScreenState {
   status?: 'idle' | 'loading' | 'playing' | 'paused' | 'buffering'
+  episode_url?: string
+  series_url?: string
+  episode_title?: string
+  language?: string
   series_title?: string
   season?: number
   episode_number?: number

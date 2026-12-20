@@ -5,13 +5,13 @@
 import { useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { apiFetch, getActiveProfileId } from '../api/client'
+import { apiFetch, authHeaders, getActiveProfileId } from '../api/client'
 import { useAuth } from '../context/AuthContext'
 import type { DownloadPlayState } from '../navigation/playerState'
 import { getPlaybackState, getVideo } from './playback'
 import { getScreenId, getScreenName, isScreenEnabled, setScreenId } from './screenSettings'
 
-const HEARTBEAT_MS = 1500
+const RETRY_MS = 1500
 
 interface CastCommand {
   id: string
@@ -42,6 +42,9 @@ export function CastReceiver() {
   useEffect(() => {
     let stopped = false
     let inFlight = false
+    let timer: ReturnType<typeof setTimeout>
+    let request: AbortController | undefined
+    let leaving = false
 
     function run(cmd: CastCommand) {
       const video = getVideo()
@@ -56,6 +59,7 @@ export function CastReceiver() {
           }
           const state: DownloadPlayState = {
             episodeUrl: cmd.episode_url,
+            startAt: typeof cmd.position === 'number' && Number.isFinite(cmd.position) ? Math.max(0, cmd.position) : undefined,
             seriesTitle: cmd.series_title || '',
             seriesUrl: cmd.series_url,
             season: cmd.season,
@@ -96,19 +100,28 @@ export function CastReceiver() {
     }
 
     async function beat() {
-      if (stopped || inFlight || !isScreenEnabled()) return
+      if (stopped || leaving || inFlight || !isScreenEnabled()) return
       inFlight = true
+      const started = Date.now()
+      request = new AbortController()
+      const timeout = setTimeout(() => request?.abort(), 6500)
+      let delay = RETRY_MS
       try {
         const res = await apiFetch<{ screen_id: string; commands: CastCommand[] }>('/api/cast/heartbeat', {
           method: 'POST',
-          body: { screen_id: getScreenId(), name: getScreenName(), state: getPlaybackState() },
+          signal: request.signal,
+          body: { screen_id: getScreenId(), name: getScreenName(), state: getPlaybackState(), wait: true },
         })
+        if (stopped || leaving || !isScreenEnabled()) return
+        delay = res.commands.length ? 0 : Math.max(0, 1300 - (Date.now() - started))
         if (res.screen_id !== getScreenId()) setScreenId(res.screen_id)
         for (const cmd of res.commands) run(cmd)
       } catch {
         // offline / server restarting — next beat retries
       } finally {
+        clearTimeout(timeout)
         inFlight = false
+        if (!stopped && !leaving && isScreenEnabled()) timer = setTimeout(beat, delay)
       }
     }
 
@@ -118,16 +131,38 @@ export function CastReceiver() {
     }
 
     function onSettings() {
-      if (!isScreenEnabled()) unregister()
+      clearTimeout(timer)
+      if (!isScreenEnabled()) { request?.abort(); unregister() }
       else beat()
     }
 
-    const timer = setInterval(beat, HEARTBEAT_MS)
+    function onPageHide() {
+      leaving = true
+      request?.abort()
+      clearTimeout(timer)
+      const id = getScreenId()
+      if (id && isScreenEnabled()) {
+        void fetch(`/api/cast/screens/${encodeURIComponent(id)}`, {
+          method: 'DELETE', headers: authHeaders(), keepalive: true,
+        }).catch(() => {})
+      }
+    }
+
+    function onPageShow() {
+      leaving = false
+      beat()
+    }
+
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onPageShow)
     beat()
     window.addEventListener('rstv-screen-settings', onSettings)
     return () => {
       stopped = true
-      clearInterval(timer)
+      request?.abort()
+      clearTimeout(timer)
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pageshow', onPageShow)
       window.removeEventListener('rstv-screen-settings', onSettings)
     }
   }, [queryClient])

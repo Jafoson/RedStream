@@ -65,7 +65,7 @@ export function PlayerPage() {
     // resume-position/next-segment-prefetch behavior.
     setFailed(false)
     setNeedsPlay(false)
-    resumePositionRef.current = 0
+    resumePositionRef.current = s.startAt ?? 0
     setSkipTimes(null)
     setThumbnails(null)
     resumeAppliedRef.current = false
@@ -102,7 +102,7 @@ export function PlayerPage() {
 
     getEpisodeProgress(s.episodeUrl)
       .then((p) => {
-        if (!cancelled && p && !p.completed && p.position_seconds > RESUME_MIN_SECONDS) {
+        if (!cancelled && s.startAt == null && p && !p.completed && p.position_seconds > RESUME_MIN_SECONDS) {
           resumePositionRef.current = p.position_seconds
         }
       })
@@ -127,7 +127,7 @@ export function PlayerPage() {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [s?.folder, s?.season, s?.episodeNumber, s?.episodeUrl, s?.streamUrl, s?.language])
+  }, [s?.folder, s?.season, s?.episodeNumber, s?.episodeUrl, s?.streamUrl, s?.language, s?.startAt])
 
   // Tell the cast heartbeat (cast/CastReceiver.tsx) what's playing here.
   useEffect(() => {

@@ -19,6 +19,7 @@ export interface DownloadPlayState {
   season: number
   episodeNumber: number
   episodeTitle?: string
+  startAt?: number
   // Position across the whole series, not just within the site's own season
   // split — e.g. One Piece's "Staffel 12 Episode 2" is the ~409th episode
   // overall. Only ever known synchronously (from an already-loaded episode
@@ -51,6 +52,7 @@ export interface DownloadPlayState {
 }
 
 export interface PlayerState {
+  startAt?: number
   folder: string
   season: number
   episodeNumber: number

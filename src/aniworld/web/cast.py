@@ -28,7 +28,8 @@ MAX_QUEUE = 20
 COMMAND_TYPES = {"play", "pause", "resume", "toggle", "seek", "stop"}
 
 _screens = {}
-_lock = threading.Lock()
+_lock = threading.Condition()
+_waiters = threading.BoundedSemaphore(8)
 
 
 def _profile_id():
@@ -82,6 +83,12 @@ def heartbeat():
             last_seen=now,
             user_agent=(request.user_agent.string or "")[:200],
         )
+        # Legacy heartbeats stay immediate. Bound the number of waiting workers.
+        if data.get("wait") is True and not screen["queue"] and _waiters.acquire(blocking=False):
+            try:
+                _lock.wait_for(lambda: screen["queue"] or screen_id not in _screens, timeout=1.5)
+            finally:
+                _waiters.release()
         commands = [c for c in screen["queue"] if now - c["ts"] <= COMMAND_TTL]
         screen["queue"] = []
     return jsonify({"screen_id": screen_id, "commands": commands})
@@ -92,6 +99,7 @@ def unregister(screen_id):
     """Screen side: screen mode switched off / tab closing."""
     with _lock:
         _screens.pop(screen_id, None)
+        _lock.notify_all()
     return jsonify({"ok": True})
 
 
@@ -114,6 +122,17 @@ def screens():
 
     listed.extend(chromecast.screens(profiles))
     return jsonify({"screens": listed})
+
+
+@cast_bp.route("/screens/<screen_id>")
+def screen_status(screen_id):
+    """Read browser state without discovering Chromecast devices."""
+    now = time.time()
+    with _lock:
+        screen = _screens.get(screen_id)
+        if screen is None:
+            return jsonify({"id": screen_id, "online": False})
+        return jsonify(_public(screen_id, screen, now, {}))
 
 
 @cast_bp.route("/screens/<screen_id>/command", methods=["POST"])
@@ -155,4 +174,5 @@ def command(screen_id):
         if not screen or now - screen["last_seen"] > ONLINE_SECONDS:
             return jsonify({"error": "Screen is offline"}), 404
         screen["queue"] = (screen["queue"] + [cmd])[-MAX_QUEUE:]
+        _lock.notify_all()
     return jsonify({"ok": True, "id": cmd["id"]})

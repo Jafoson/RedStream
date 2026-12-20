@@ -6,7 +6,8 @@
 //   Cast SDK (googleCast.ts): the TV fetches the stream itself.
 // None = play on this phone. The remote bar shows either kind the same way.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { apiFetch } from '../api/client'
+import { useNavigate } from 'react-router-dom'
+import { ApiError, apiFetch } from '../api/client'
 import { getEpisodeProgress, saveProgress } from '../api/stream'
 import {
   appendGCast,
@@ -57,24 +58,32 @@ function loadTarget(): CastTarget | null {
   }
 }
 
-export function getScreens(): Promise<CastScreen[]> {
-  return apiFetch<{ screens: CastScreen[] }>('/api/cast/screens').then((r) => r.screens)
+export function getScreens(signal?: AbortSignal): Promise<CastScreen[]> {
+  return apiFetch<{ screens: CastScreen[] }>('/api/cast/screens', { signal }).then((r) => r.screens)
 }
 
-function sendCommand(screenId: string, body: Record<string, unknown>): Promise<void> {
-  return apiFetch<void>(`/api/cast/screens/${encodeURIComponent(screenId)}/command`, { method: 'POST', body })
+async function sendCommand(screenId: string, body: Record<string, unknown>): Promise<void> {
+  const request = new AbortController()
+  const timeout = setTimeout(() => request.abort(), 6500)
+  try {
+    await apiFetch<void>(`/api/cast/screens/${encodeURIComponent(screenId)}/command`, {
+      method: 'POST', body, signal: request.signal,
+    })
+  } finally {
+    clearTimeout(timeout)
+  }
 }
 
 interface CastContextValue {
   target: CastTarget | null
   /** Latest state of `target` for the remote bar (null while unknown). */
   targetScreen: CastScreen | null
-  targetOffline: boolean
   select: (screen: CastScreen | null) => void
   /** Google Cast devices on the network (Chrome only). */
   gcastAvailable: boolean
   connectGCast: () => Promise<void>
   play: (item: PlayItem) => Promise<void>
+  resumeHere: () => void
   toggle: () => void
   stop: () => void
   seekBy: (seconds: number) => void
@@ -85,9 +94,14 @@ interface CastContextValue {
 const CastContext = createContext<CastContextValue | null>(null)
 
 export function CastProvider({ children }: { children: ReactNode }) {
+  const navigate = useNavigate()
+  const lastPlayback = useRef<CastScreen | null>(null)
+  const requested = useRef<PlayItem | null>(null)
+  const selectedRef = useRef<string | null>(null)
+  const commandQueue = useRef(Promise.resolve())
   const [screenTarget, setScreenTarget] = useState<CastTarget | null>(loadTarget)
   const [screenState, setScreenState] = useState<CastScreen | null>(null)
-  const [screenOffline, setScreenOffline] = useState(false)
+  selectedRef.current = screenTarget?.id ?? null
   const [sheetOpen, setSheetOpen] = useState(false)
   const [gcast, setGcast] = useState<GCastStatus>(getGCastStatus)
   // What the Cast device is playing (it only knows URL + title), and the
@@ -123,7 +137,8 @@ export function CastProvider({ children }: { children: ReactNode }) {
     return subscribeGCast(setGcast)
   }, [])
 
-  const rememberScreen = (t: CastTarget | null) => {
+  const rememberScreen = useCallback((t: CastTarget | null) => {
+    selectedRef.current = t?.id ?? null
     setScreenTarget(t)
     try {
       if (t) localStorage.setItem(TARGET_KEY, JSON.stringify({ id: t.id, name: t.name }))
@@ -131,43 +146,81 @@ export function CastProvider({ children }: { children: ReactNode }) {
     } catch {
       // private mode
     }
-  }
+  }, [])
 
   const select = useCallback((screen: CastScreen | null) => {
     if (getGCastStatus().device) endGCastSession()
     rememberScreen(screen ? { id: screen.id, name: screen.name, kind: 'screen' } : null)
     setScreenState(screen)
-    setScreenOffline(false)
-  }, [])
+    lastPlayback.current = screen
+    requested.current = null
+  }, [rememberScreen])
 
   const connectGCast = useCallback(async () => {
     await requestGCastSession()
     rememberScreen(null) // a connected Cast device is the target now
-  }, [])
+  }, [rememberScreen])
 
   const target: CastTarget | null = gcast.device ? { id: 'gcast', name: gcast.device, kind: 'gcast' } : screenTarget
 
-  // Keep a RedStream screen's now-playing state fresh for the remote bar.
+  const disconnect = useCallback((id: string, manual = false) => {
+    if (selectedRef.current !== id) return
+    const state = lastPlayback.current?.state
+    const item = requested.current
+    rememberScreen(null)
+    setScreenState(null)
+    setSheetOpen(false)
+    requested.current = null
+    lastPlayback.current = null
+    // Resume only sessions started on this handset. An unrelated screen may
+    // be playing under a different profile.
+    if (item && (manual || state?.status !== 'idle')) {
+      const current = state?.series_url === item.seriesUrl && state.episode_url && state.season != null && state.episode_number != null
+        ? { episodeUrl: state.episode_url, season: state.season, episodeNumber: state.episode_number,
+            episodeTitle: state.episode_title, language: state.language, folder: null,
+            absoluteEpisodeNumber: null, startAt: state.position }
+        : {}
+      navigate('/abspielen', { state: { ...item, ...current } })
+    }
+    if (manual) void sendCommand(id, { type: 'stop' }).catch(() => {})
+  }, [navigate, rememberScreen])
+
   useEffect(() => {
     if (!screenTarget || gcast.device) return
+    const { id } = screenTarget
     let stopped = false
+    let lastSuccess = Date.now()
+    let next: ReturnType<typeof setTimeout>
+    let controller: AbortController | undefined
     const tick = async () => {
+      controller = new AbortController()
+      const deadline = setTimeout(() => controller?.abort(), 3000)
       try {
-        const match = (await getScreens()).find((s) => s.id === screenTarget.id) ?? null
-        if (stopped) return
-        setScreenState(match)
-        setScreenOffline(match === null)
-      } catch {
-        // offline — keep the last state
+        const match = id.startsWith('gc-')
+          ? (await getScreens(controller.signal)).find(screen => screen.id === id)
+          : await apiFetch<CastScreen>(`/api/cast/screens/${encodeURIComponent(id)}`, { signal: controller.signal })
+        if (stopped || selectedRef.current !== id) return
+        if (!match?.online) disconnect(id)
+        else {
+          lastSuccess = Date.now()
+          lastPlayback.current = match
+          setScreenState(match)
+        }
+      } catch (error) {
+        if (!stopped && selectedRef.current === id &&
+            ((error instanceof ApiError && error.status === 404) || Date.now() - lastSuccess >= 10_000)) disconnect(id)
+      } finally {
+        clearTimeout(deadline)
+        if (!stopped && selectedRef.current === id) next = setTimeout(tick, 650)
       }
     }
-    tick()
-    const timer = setInterval(tick, 2000)
+    void tick()
     return () => {
       stopped = true
-      clearInterval(timer)
+      controller?.abort()
+      clearTimeout(next)
     }
-  }, [screenTarget, gcast.device])
+  }, [screenTarget, gcast.device, disconnect])
 
   // Follow the device through its queue: a new item playing → that's our
   // current episode (the previous one counts as watched), top the queue up,
@@ -236,7 +289,7 @@ export function CastProvider({ children }: { children: ReactNode }) {
       if (getGCastStatus().device) {
         const stream = await resolveStream(item, { loginFree: true })
         const p = await getEpisodeProgress(item.episodeUrl).catch(() => null)
-        const resume = p && !p.completed && p.position_seconds > 30 && p.position_seconds < p.duration_seconds - 10 ? p.position_seconds : 0
+        const resume = item.startAt ?? (p && !p.completed && p.position_seconds > 30 && p.position_seconds < p.duration_seconds - 10 ? p.position_seconds : 0)
         const url = absoluteUrl(stream.url)
         gcastQueue.current = new Map([[url, item]])
         nextQueuedFor.current.clear()
@@ -250,6 +303,7 @@ export function CastProvider({ children }: { children: ReactNode }) {
       if (!screenTarget) throw new Error('Kein Fernseher ausgewählt')
       await sendCommand(screenTarget.id, {
         type: 'play',
+        position: item.startAt,
         episode_url: item.episodeUrl,
         series_title: item.seriesTitle,
         series_url: item.seriesUrl,
@@ -260,15 +314,29 @@ export function CastProvider({ children }: { children: ReactNode }) {
         language: item.language,
         provider: item.provider,
       })
+      if (selectedRef.current === screenTarget.id) {
+        requested.current = item
+        lastPlayback.current = null
+      }
     },
     [screenTarget, queueNextAfter],
   )
 
   const simple = useCallback(
     (body: Record<string, unknown>) => {
-      if (screenTarget) sendCommand(screenTarget.id, body).catch(() => {})
+      if (!screenTarget) return
+      const { id } = screenTarget
+      commandQueue.current = commandQueue.current.then(async () => {
+        if (selectedRef.current !== id) return
+        try {
+          await sendCommand(id, body)
+          if (body.type === 'stop') requested.current = null
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 404) disconnect(id)
+        }
+      })
     },
-    [screenTarget],
+    [screenTarget, disconnect],
   )
 
   // The remote bar reads a CastScreen; for a Cast device build one locally.
@@ -295,7 +363,10 @@ export function CastProvider({ children }: { children: ReactNode }) {
     () => ({
       target,
       targetScreen,
-      targetOffline: isGcast ? false : screenOffline,
+      resumeHere: () => {
+        if (screenTarget) disconnect(screenTarget.id, true)
+        else select(null)
+      },
       select,
       gcastAvailable: gcast.available,
       connectGCast,
@@ -307,7 +378,7 @@ export function CastProvider({ children }: { children: ReactNode }) {
       setSheetOpen,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [target?.id, target?.name, targetScreen, screenOffline, select, gcast, connectGCast, play, simple, sheetOpen],
+    [target?.id, target?.name, targetScreen, screenTarget, disconnect, select, gcast, connectGCast, play, simple, sheetOpen],
   )
 
   return <CastContext.Provider value={value}>{children}</CastContext.Provider>
