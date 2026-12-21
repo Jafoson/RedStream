@@ -1,5 +1,5 @@
 // Building blocks of the phone view (look of the native iOS/Android apps).
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { getActiveProfileId } from '../api/client'
@@ -350,19 +350,26 @@ export function TabBar({ active }: { active: MTab | null }) {
   return (
     <nav className="m-tabbar" aria-label="Hauptnavigation">
       {M_TABS.map((t) => (
-        <button
-          key={t.tab}
-          type="button"
-          className={'m-tabbar__item' + (t.tab === active ? ' active' : '')}
-          aria-current={t.tab === active ? 'page' : undefined}
-          onClick={() => navigate(t.tab === 'radar' ? '/radar' : t.tab === 'start' ? '/' : `/?tab=${t.tab}`)}
-        >
-          <span className="m-tabbar__icon">
-            <MIcon name={t.icon} />
-            {t.tab === 'liste' && hasNew && <span className="m-tabbar__dot" aria-label="Neue Folgen" />}
-          </span>
-          <span>{t.label}</span>
-        </button>
+        <Fragment key={t.tab}>
+          {t.tab === 'mehr' && (
+            <a className="m-tabbar__item" href="/offline.html">
+              <span className="m-tabbar__icon"><MIcon name="download" /></span>
+              <span>Downloads</span>
+            </a>
+          )}
+          <button
+            type="button"
+            className={'m-tabbar__item' + (t.tab === active ? ' active' : '')}
+            aria-current={t.tab === active ? 'page' : undefined}
+            onClick={() => navigate(t.tab === 'radar' ? '/radar' : t.tab === 'start' ? '/' : `/?tab=${t.tab}`)}
+          >
+            <span className="m-tabbar__icon">
+              <MIcon name={t.icon} />
+              {t.tab === 'liste' && hasNew && <span className="m-tabbar__dot" aria-label="Neue Folgen" />}
+            </span>
+            <span>{t.label}</span>
+          </button>
+        </Fragment>
       ))}
     </nav>
   )

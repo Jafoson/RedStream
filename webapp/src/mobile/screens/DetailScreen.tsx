@@ -1,8 +1,9 @@
-import { downloadEpisode } from '../offlineDownloads'
+import { downloadEpisode, savedEpisodes, type DownloadProgress } from '../offlineDownloads'
 import { useRef, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getEpisodes, getPreferredLanguage, getSeasons, getSeriesDetail, setSeriesLanguage, type Episode } from '../../api/series'
+import { getActiveProfileId } from '../../api/client'
 import { getAllProgress, type ProgressEntry } from '../../api/stream'
 import { addToWatchlist, isInWatchlist, removeFromWatchlist } from '../../api/watchlist'
 import { useCast } from '../CastContext'
@@ -66,24 +67,26 @@ export function DetailScreen() {
   const title = detail.data?.title || initialTitle
 
   const offlineTask = useRef<AbortController | null>(null)
-  const [offlineProgress, setOfflineProgress] = useState('')
-  const [offlineRunning, setOfflineRunning] = useState(false)
+  const [offline, setOffline] = useState<{ url: string; progress: DownloadProgress | null; error?: string }>()
+  const localEpisodes = useQuery({ queryKey: ['offline-episodes', getActiveProfileId()], queryFn: () => savedEpisodes() })
+  const offlineRunning = offline?.progress != null
   useEffect(() => () => offlineTask.current?.abort(), [])
 
   async function saveOffline(episode: Episode) {
     if (offlineTask.current) return
     const task = new AbortController()
     offlineTask.current = task
-    setOfflineRunning(true)
+    const url = episode.url
+    setOffline({ url, progress: { phase: 'checking' } })
     try {
-      await downloadEpisode(item(episode), task.signal, setOfflineProgress)
-      setOfflineProgress('Folge ist offline verfügbar.')
+      await downloadEpisode(item(episode), task.signal, progress => setOffline({ url, progress }))
+      await localEpisodes.refetch()
+      setOffline({ url, progress: null })
     } catch (error) {
-      setOfflineProgress(task.signal.aborted ? 'Download abgebrochen.' :
-        error instanceof Error ? error.message : 'Download fehlgeschlagen.')
+      setOffline({ url, progress: null, error: task.signal.aborted
+        ? 'Download abgebrochen.' : error instanceof Error ? error.message : 'Download fehlgeschlagen.' })
     } finally {
       offlineTask.current = null
-      setOfflineRunning(false)
     }
   }
 
@@ -224,64 +227,76 @@ export function DetailScreen() {
         )}
         {episodes.data && epList.length === 0 && <StateBox icon="info" title="Keine Folgen" text="Für diese Staffel sind noch keine Folgen verfügbar." />}
 
-        {offlineProgress && (
-          <div className="m-section">
-            <p role="status">{offlineProgress}</p>
-            {offlineRunning ? <button className="m-btn m-btn--outline" onClick={() => offlineTask.current?.abort()}>Abbrechen</button>
-              : <a className="m-btn m-btn--outline" href="/offline.html">Downloads öffnen</a>}
-          </div>
-        )}
         <div className="m-episodes">
           {epList.map((ep) => {
             const p = progress.get(ep.url)
             const epTitle = (ep.title_de || ep.title_en || '').trim() || `Folge ${ep.episode_number}`
             const fraction = p && !p.completed && p.duration_seconds > 0 ? p.position_seconds / p.duration_seconds : 0
             const left = p && !p.completed ? remainingLabel(p.position_seconds, p.duration_seconds) : null
+            const saved = localEpisodes.data?.has(ep.url)
+            const status = offline?.url === ep.url ? offline : undefined
             return (
-              <div key={ep.url} className="m-ep">
-                <button type="button" className="m-ep__main" onClick={() => play(item(ep))} aria-label={`Folge ${ep.episode_number}: ${epTitle} abspielen`}>
-                  <span className="m-ep__thumb">
-                    {ep.preview_url ? <img src={ep.preview_url} alt="" loading="lazy" /> : <span className="m-ep__num">{ep.episode_number}</span>}
-                    {fraction > 0 && <ProgressLine fraction={fraction} className="m-ep__progress" />}
-                    {p?.completed && (
-                      <span className="m-ep__done" aria-hidden="true">
-                        <MIcon name="check" size={16} />
-                      </span>
-                    )}
-                  </span>
-                  <span className="m-ep__tx">
-                    <strong>
-                      {ep.episode_number}. {epTitle}
-                    </strong>
-                    <span className="m-ep__meta">
-                      {ep.downloaded && (
-                        <span title="Auf dem Server gespeichert" aria-label="Auf dem Server gespeichert" className="m-ep__dl">
-                          <MIcon name="downloadDone" size={14} />
+              <div key={ep.url} className="m-offline-episode">
+                <div className="m-ep">
+                  <button type="button" className="m-ep__main" onClick={() => play(item(ep))} aria-label={`Folge ${ep.episode_number}: ${epTitle} abspielen`}>
+                    <span className="m-ep__thumb">
+                      {ep.preview_url ? <img src={ep.preview_url} alt="" loading="lazy" /> : <span className="m-ep__num">{ep.episode_number}</span>}
+                      {fraction > 0 && <ProgressLine fraction={fraction} className="m-ep__progress" />}
+                      {p?.completed && (
+                        <span className="m-ep__done" aria-hidden="true">
+                          <MIcon name="check" size={16} />
                         </span>
                       )}
-                      {p?.completed ? (
-                        <span className="m-accent">Gesehen</span>
-                      ) : left ? (
-                        <span className="m-ep__rest">{left}</span>
-                      ) : (
-                        <span>{sortLanguages(ep.available_languages ?? []).map(shortLanguageLabel).join(' · ')}</span>
-                      )}
                     </span>
-                  </span>
-                </button>
-                <button type="button" className="m-icon-btn" disabled={offlineRunning}
-                  aria-label={`Folge ${ep.episode_number} herunterladen`} onClick={() => void saveOffline(ep)}>
-                  <MIcon name="download" />
-                </button>
-                {cast.target ? (
-                  <button type="button" className="m-icon-btn" aria-label="Abspiel-Optionen" onClick={() => setOptionsFor(ep)}>
-                    <MIcon name="more" />
+                    <span className="m-ep__tx">
+                      <strong>
+                        {ep.episode_number}. {epTitle}
+                      </strong>
+                      <span className="m-ep__meta">
+                        {ep.downloaded && (
+                          <span title="Auf dem Server gespeichert" aria-label="Auf dem Server gespeichert" className="m-ep__dl">
+                            <MIcon name="downloadDone" size={14} />
+                          </span>
+                        )}
+                        {p?.completed ? (
+                          <span className="m-accent">Gesehen</span>
+                        ) : left ? (
+                          <span className="m-ep__rest">{left}</span>
+                        ) : (
+                          <span>{sortLanguages(ep.available_languages ?? []).map(shortLanguageLabel).join(' · ')}</span>
+                        )}
+                      </span>
+                    </span>
                   </button>
-                ) : (
-                  <span className="m-accent m-ep__play" aria-hidden="true">
-                    <MIcon name="play" />
-                  </span>
-                )}
+                  {saved ? <a className="m-icon-btn m-offline-ready" href="/offline.html" aria-label="Offline-Downloads öffnen">
+                    <MIcon name="downloadDone" />
+                  </a> : <button type="button" className="m-icon-btn" disabled={offlineRunning}
+                    aria-label={`Folge ${ep.episode_number} herunterladen`} onClick={() => void saveOffline(ep)}>
+                    <MIcon name="download" />
+                  </button>}
+                  {cast.target ? (
+                    <button type="button" className="m-icon-btn" aria-label="Abspiel-Optionen" onClick={() => setOptionsFor(ep)}>
+                      <MIcon name="more" />
+                    </button>
+                  ) : (
+                    <span className="m-accent m-ep__play" aria-hidden="true">
+                      <MIcon name="play" />
+                    </span>
+                  )}
+                </div>
+                {(saved || status) && <div className="m-offline-status">
+                  {saved ? <a className="m-offline-ready" href="/offline.html">Offline verfügbar · Öffnen</a> : status?.progress ? <>
+                    <div className="m-offline-statusline">
+                      <span>{downloadText(status.progress)}</span>
+                      <button className="m-btn m-btn--outline" onClick={() => offlineTask.current?.abort()}>Abbrechen</button>
+                    </div>
+                    <progress max={100} value={downloadPercent(status.progress)} aria-label="Downloadfortschritt" />
+                    <small>Seite bis zum Abschluss geöffnet lassen.</small>
+                  </> : status?.error && <div className="m-offline-statusline" role="status">
+                    <span>{status.error}</span>
+                    <button className="m-btn m-btn--outline" disabled={offlineRunning} onClick={() => void saveOffline(ep)}>Erneut versuchen</button>
+                  </div>}
+                </div>}
               </div>
             )
           })}
@@ -353,4 +368,29 @@ export function DetailScreen() {
       )}
     </>
   )
+}
+
+function downloadPercent(progress: DownloadProgress): number | undefined {
+  if (progress.phase === 'server' && typeof progress.percent === 'number') {
+    return Math.max(0, Math.min(100, Math.round(progress.percent)))
+  }
+  if (progress.phase === 'transfer' && progress.total > 0) {
+    return Math.min(99, Math.floor(100 * progress.received / progress.total))
+  }
+}
+
+function downloadText(progress: DownloadProgress): string {
+  switch (progress.phase) {
+    case 'checking': return 'Folge wird geprüft …'
+    case 'queued': return 'Wartet auf den Server …'
+    case 'server': return 'Server lädt die Folge herunter …'
+    case 'packaging': return 'Video wird für Offline vorbereitet …'
+    case 'saving': return 'Download wird gespeichert …'
+    case 'transfer': {
+      const current = (progress.received / 1048576).toFixed(1)
+      if (!progress.total) return current + ' MB geladen'
+      const total = (progress.total / 1048576).toFixed(1)
+      return `Download · ${current} von ${total} MB · ${downloadPercent(progress)} %`
+    }
+  }
 }

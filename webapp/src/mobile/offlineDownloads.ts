@@ -7,6 +7,20 @@ import type { PlayItem } from './types'
 
 const cacheName = 'redstream-offline-media-v1'
 
+export type DownloadProgress =
+  | { phase: 'checking' | 'queued' | 'packaging' | 'saving' }
+  | { phase: 'server'; percent?: number }
+  | { phase: 'transfer'; received: number; total: number }
+
+export async function savedEpisodes(profile = getActiveProfileId()): Promise<Set<string>> {
+  if (profile == null || !('caches' in window)) return new Set()
+  const prefix = '/offline-media/' + profile + '/'
+  const cache = await caches.open(cacheName)
+  const paths = (await cache.keys()).map(request => new URL(request.url).pathname)
+  return new Set(paths.filter(path => path.startsWith(prefix) && path.endsWith('.mp4'))
+    .map(path => decodeURIComponent(path.slice(prefix.length, -4))))
+}
+
 export function registerOfflineWorker() {
   if (!('serviceWorker' in navigator) || !('caches' in window)) {
     return Promise.reject(new Error('Offline-Downloads sind in diesem Browser nicht verfügbar.'))
@@ -14,7 +28,7 @@ export function registerOfflineWorker() {
   return navigator.serviceWorker.register('/offline-sw.js')
 }
 
-async function prepare(item: PlayItem, signal: AbortSignal) {
+async function prepare(item: PlayItem, signal: AbortSignal, onProgress: (progress: DownloadProgress) => void) {
   async function findFolder() {
     const season = (await getSeasons(item.seriesUrl)).find(value => value.season_number === item.season)
     if (!season) return null
@@ -53,6 +67,7 @@ async function prepare(item: PlayItem, signal: AbortSignal) {
       if (entry.status === 'cancelled' || entry.status === 'failed') {
         throw new Error('Der Server konnte die Folge nicht herunterladen.')
       }
+      onProgress(entry.status === 'queued' ? { phase: 'queued' } : { phase: 'server', percent: entry.progress })
       await new Promise(resolve => setTimeout(resolve, 2000))
     }
     if (!folder) throw new Error('Die Server-Vorbereitung dauert noch an. Versuche es später erneut.')
@@ -64,7 +79,7 @@ async function prepare(item: PlayItem, signal: AbortSignal) {
 export async function downloadEpisode(
   item: PlayItem,
   signal: AbortSignal,
-  onProgress: (message: string) => void,
+  onProgress: (progress: DownloadProgress) => void,
 ) {
   const profile = getActiveProfileId()
   if (profile == null) throw new Error('Wähle zuerst ein Profil aus.')
@@ -77,8 +92,9 @@ export async function downloadEpisode(
   if (await cache.match(target)) return
   // Best effort. Safari can decline persistent storage.
   void navigator.storage?.persist?.().catch(() => {})
-  onProgress('Folge wird auf dem Server vorbereitet …')
-  const path = await prepare(item, signal)
+  onProgress({ phase: 'checking' })
+  const path = await prepare(item, signal, onProgress)
+  onProgress({ phase: 'packaging' })
   const response = await fetch('/api/offline/file', {
     method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ path }), signal,
@@ -98,17 +114,21 @@ export async function downloadEpisode(
   }
   const reader = response.body.getReader()
   let received = 0
-  onProgress('Episode wird auf diesem Gerät gespeichert …')
+  let lastUpdate = 0
+  onProgress({ phase: 'transfer', received, total })
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
       const { done, value } = await reader.read()
       if (done) {
+        onProgress({ phase: 'saving' })
         controller.close()
         return
       }
       received += value.byteLength
-      onProgress(total ? `Download ${Math.min(100, Math.floor(100 * received / total))} %` :
-        `Download ${Math.floor(received / 1048576)} MB`)
+      if (Date.now() - lastUpdate >= 250) {
+        lastUpdate = Date.now()
+        onProgress({ phase: 'transfer', received, total })
+      }
       controller.enqueue(value)
     },
     cancel: () => reader.cancel(),
