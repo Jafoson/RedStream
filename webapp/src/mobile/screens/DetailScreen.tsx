@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { downloadEpisode } from '../offlineDownloads'
+import { useRef, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getEpisodes, getPreferredLanguage, getSeasons, getSeriesDetail, setSeriesLanguage, type Episode } from '../../api/series'
@@ -63,6 +64,28 @@ export function DetailScreen() {
   const episodes = useQuery({ queryKey: ['m-episodes', season?.url], queryFn: () => getEpisodes(season!.url), enabled: !!season })
   const epList = episodes.data ?? []
   const title = detail.data?.title || initialTitle
+
+  const offlineTask = useRef<AbortController | null>(null)
+  const [offlineProgress, setOfflineProgress] = useState('')
+  const [offlineRunning, setOfflineRunning] = useState(false)
+  useEffect(() => () => offlineTask.current?.abort(), [])
+
+  async function saveOffline(episode: Episode) {
+    if (offlineTask.current) return
+    const task = new AbortController()
+    offlineTask.current = task
+    setOfflineRunning(true)
+    try {
+      await downloadEpisode(item(episode), task.signal, setOfflineProgress)
+      setOfflineProgress('Folge ist offline verfügbar.')
+    } catch (error) {
+      setOfflineProgress(task.signal.aborted ? 'Download abgebrochen.' :
+        error instanceof Error ? error.message : 'Download fehlgeschlagen.')
+    } finally {
+      offlineTask.current = null
+      setOfflineRunning(false)
+    }
+  }
 
   const item = (ep: Episode): PlayItem => ({
     episodeUrl: ep.url,
@@ -201,6 +224,13 @@ export function DetailScreen() {
         )}
         {episodes.data && epList.length === 0 && <StateBox icon="info" title="Keine Folgen" text="Für diese Staffel sind noch keine Folgen verfügbar." />}
 
+        {offlineProgress && (
+          <div className="m-section">
+            <p role="status">{offlineProgress}</p>
+            {offlineRunning ? <button className="m-btn m-btn--outline" onClick={() => offlineTask.current?.abort()}>Abbrechen</button>
+              : <a className="m-btn m-btn--outline" href="/offline.html">Downloads öffnen</a>}
+          </div>
+        )}
         <div className="m-episodes">
           {epList.map((ep) => {
             const p = progress.get(ep.url)
@@ -238,6 +268,10 @@ export function DetailScreen() {
                       )}
                     </span>
                   </span>
+                </button>
+                <button type="button" className="m-icon-btn" disabled={offlineRunning}
+                  aria-label={`Folge ${ep.episode_number} herunterladen`} onClick={() => void saveOffline(ep)}>
+                  <MIcon name="download" />
                 </button>
                 {cast.target ? (
                   <button type="button" className="m-icon-btn" aria-label="Abspiel-Optionen" onClick={() => setOptionsFor(ep)}>

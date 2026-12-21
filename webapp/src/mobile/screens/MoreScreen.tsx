@@ -27,6 +27,7 @@ export function MoreScreen() {
       <TopBar title="Mehr" />
       <div className="m-scroll m-more">
         <InstallCard />
+        <a href="/offline.html" className="m-btn m-btn--outline"><MIcon name="download" />Downloads</a>
 
         <button type="button" className="m-prof" onClick={switchProfile} aria-label={`Profil ${profileName}, wechseln`}>
           <span className="m-prof__av" style={profile?.avatar_color ? { background: profile.avatar_color } : undefined}>

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#17120e">
+<link rel="manifest" href="/manifest.webmanifest">
+<title>RedStream · Downloads</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#17120e;color:#f6ede0;font:16px system-ui}main{max-width:680px;margin:auto;padding:calc(18px + env(safe-area-inset-top)) 16px 32px}header{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:30px;margin:12px 0}a{color:#f4ae80}p,small{color:#b7a892;line-height:1.55}button{font:inherit;color:inherit;background:#32251d;border:1px solid #fff2;border-radius:12px;min-height:44px;padding:8px 12px}button:focus-visible,a:focus-visible{outline:2px solid #f4ae80}.entry{display:flex;align-items:center;gap:8px;margin:10px 0}.play{flex:1;text-align:left;overflow-wrap:anywhere}.play small{display:block}.player{width:100%;margin:16px 0}.player video{width:100%;max-height:70vh;background:#000;border-radius:12px}.player[hidden]{display:none}
+</style>
+<main>
+<header><h1>Downloads</h1><a href="/">Zu RedStream</a></header>
+<p id="status" role="status"></p>
+<div class="player" hidden><h2 id="now-playing"></h2><video controls playsinline preload="metadata"></video></div>
+<div id="items"></div>
+<p>Downloads bleiben auf diesem Gerät. Öffne RedStream über den Home-Bildschirm, wenn du dort gespeichert hast.</p>
+</main>
+<script src="/offline.js" defer></script>
+</html>

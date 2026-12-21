@@ -1,3 +1,5 @@
+import { useEffect } from 'react'
+import { registerOfflineWorker } from './offlineDownloads'
 // The phone view (see view.ts): its own routes and chrome — bottom tabs,
 // remote bar for the selected TV, target sheet — looking like the native
 // iOS/Android apps. Shares the API layer, auth and cast protocol with the
@@ -38,6 +40,7 @@ function Tabs() {
 }
 
 function Chrome() {
+  useEffect(() => { void registerOfflineWorker().catch(() => {}) }, [])
   const location = useLocation()
   const [params] = useSearchParams()
   const inPlayer = ['/abspielen', '/watch', '/download-play'].includes(location.pathname)

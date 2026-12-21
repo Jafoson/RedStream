@@ -601,6 +601,7 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
         from .cast import cast_bp
         from .live_stream import live_bp
         from .share import share_bp
+        from .offline import offline_bp
         from .webapp_auth import webapp_bp
 
         app.register_blueprint(webapp_bp)
@@ -608,6 +609,7 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
         app.register_blueprint(live_bp)
         app.register_blueprint(cast_bp)
         app.register_blueprint(share_bp)
+        app.register_blueprint(offline_bp)
 
     base_url = os.environ.get("ANIWORLD_WEB_BASE_URL", "").strip().rstrip("/")
     if base_url:
@@ -657,6 +659,7 @@ def create_app(auth_enabled=False, sso_enabled=False, force_sso=False):
             csrf.exempt(live_bp)
             csrf.exempt(cast_bp)
             csrf.exempt(share_bp)
+            csrf.exempt(offline_bp)
 
         if sso_enabled:
             init_oidc(app, force_sso=force_sso)
